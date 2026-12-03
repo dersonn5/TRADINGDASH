@@ -79,3 +79,6 @@ profit/backtest_plots/
 # Voz Kokoro: amostras para ouvir e cache do Python (os audios finais vao em cockpit/public/voz)
 tools/voz/amostras/
 tools/voz/__pycache__/
+
+# === Guardiao: gravacoes, frames e logs do dia (pessoal, pesado) ===
+guardiao/dias/

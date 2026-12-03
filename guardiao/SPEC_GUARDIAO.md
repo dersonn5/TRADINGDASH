@@ -1,10 +1,9 @@
 # PRD — Guardião do pregão (trava + gravação + auditoria)
 
-Status: **rascunho v2 para o Anderson aprovar** · Claude · 03/12/2026
+Status: **aprovado pelo Anderson em 03/12/2026** (v2) · Claude · tasks em [BUILD_SPEC.md](BUILD_SPEC.md)
 v2: destravar com senha (decisão do Anderson, 03/12); interface = ícone na bandeja + painel
 flutuante, com o cockpit web instalado como app; IA local (Ollama) proposta para a auditoria.
 Sem API paga: Claude só pelo Claude Code na assinatura Pro (decisão do Anderson, 03/12).
-Nada de código antes da aprovação deste documento.
 
 ## 1. Problema
 
@@ -165,7 +164,6 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 - **Limite da assinatura Pro:** auditar o dia gasta cota da sessão. Por isso o `/auditar-dia` lê
   só os frames dos trades com falha nos números, não o dia inteiro.
 
-## 9. Aberto
+## 9. Decidido na aprovação
 
-- Contar trade de 10 pts ou menos (que a mesa não conta) como trade para a trava? Proposta: sim,
-  conta.
+- Trade de 10 pts ou menos (que a mesa não conta) conta como trade para a trava.
