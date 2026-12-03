@@ -3,6 +3,7 @@
 Status: **rascunho v2 para o Anderson aprovar** · Claude · 03/12/2026
 v2: destravar com senha (decisão do Anderson, 03/12); interface = ícone na bandeja + painel
 flutuante, com o cockpit web instalado como app; IA local (Ollama) proposta para a auditoria.
+Sem API paga: Claude só pelo Claude Code na assinatura Pro (decisão do Anderson, 03/12).
 Nada de código antes da aprovação deste documento.
 
 ## 1. Problema
@@ -101,9 +102,12 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 - **FR-013** IA local primeiro: Ollama com um modelo de visão que caiba nos 8 GB da RTX 3070
   (candidato: `qwen2.5vl:7b`; a escolha sai do teste da Fase 3). Roda depois das 12:05, nunca
   durante o pregão (não disputa a placa com o Profit e a gravação). Custo zero.
-- **FR-013a** Se a IA local não passar no teste da Fase 3, só os trades com falha nos números
-  (FR-011) vão para o Claude, com frames recortados no gráfico e na boleta, sem número de conta.
-  Estimativa: ~US$ 0,30 por trade com o Opus 5.5 em lote.
+- **FR-013a** **Sem API paga.** Claude só pelo Claude Code no VS Code, na assinatura Pro do
+  operador. O Guardião deixa pronta uma pasta do dia (`guardiao/dias/AAAA-MM-DD/`) com os
+  trades, o resultado do FR-011 e os frames recortados (gráfico e boleta, sem número de conta).
+  Uma skill do projeto (`/auditar-dia`) lê essa pasta no Claude Code, responde as mesmas
+  perguntas do FR-012 e grava o resultado no mesmo formato da IA local. Disparo manual, quando o
+  operador quiser uma segunda opinião ou quando a IA local não passar no teste da Fase 3.
 - **FR-014** Resultado no cockpit, no "Fechar o dia": nota de disciplina do dia, cada trade com
   os 7 passos, os frames das falhas e os destravamentos por senha.
 
@@ -129,7 +133,7 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
    mais até o dia seguinte sem a senha; em nenhum dia fechou com posição aberta.
 3. O disco não cresce mais que ~1,1 GB por dia depois da limpeza.
 4. A auditoria de 10 trades bate com a revisão manual do operador em pelo menos 8.
-5. Custo de API no mês: zero se a IA local passar; até ~US$ 10 se não passar.
+5. Custo de API no mês: zero. Nenhuma chave de API no Guardião.
 
 ## 7. Roadmap (vira build-spec com tasks e Verify depois da aprovação)
 
@@ -143,7 +147,8 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 - **Fase 2 — Gravação e disco (2–3 dias):** FR-008 a FR-010. Verify: 3 dias seguidos, recortes
   conferidos, gravação inteira apagada, disco medido.
 - **Fase 3 — Auditoria (1 semana):** FR-011 a FR-014. Verify: os mesmos 10 trades auditados pela
-  IA local e pelo Claude, comparados com a revisão manual; vence a local se acertar 8 de 10.
+  IA local e pelo `/auditar-dia` no Claude Code, comparados com a revisão manual; a local fica
+  como padrão se acertar 8 de 10.
 
 ## 8. Riscos e limites
 
@@ -156,7 +161,9 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
   não consegue ler, e nesse caso trava ao primeiro trade (falha segura).
 - **IA local de 7B lê gráfico pior que o Claude.** Por isso ela só responde perguntas fechadas
   (sim/não com o frame), os números fazem o grosso, e o teste da Fase 3 decide.
-- **Frames para a API da Anthropic** (só no FR-013a): gráfico e boleta, recortados.
+- **Frames lidos pelo Claude Code** (só no FR-013a): gráfico e boleta, recortados.
+- **Limite da assinatura Pro:** auditar o dia gasta cota da sessão. Por isso o `/auditar-dia` lê
+  só os frames dos trades com falha nos números, não o dia inteiro.
 
 ## 9. Aberto
 
