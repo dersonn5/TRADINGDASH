@@ -46,9 +46,7 @@ Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data
 - Filtro "Tudo" na Visão Geral (03/11) — prova: teste no verify.ts e print no demo.
 
 ## Próximo
-- [ ] Anderson roda `cockpit/supabase/migration_prova_10ctt.sql` (10 contratos, R$ 400, 2 stops,
-      3 trades). Sem ela o banco fica com a mão antiga e o gate recusa o trade de 10 contratos.
-- [ ] Depois disso, conferir logado na conta Prova: mão de 10 contratos "fixa até o fim da prova ·
+- [ ] `migration_prova_10ctt.sql` rodada pelo operador em 03/12. Falta conferir logado na conta Prova: mão de 10 contratos "fixa até o fim da prova ·
       risco máximo de R$ 400", Checklist recusando stop acima de 200 pts com 10 contratos.
 - [ ] Guardião: depois do pregão de 04/12, ler `guardiao/dias/2026-12-04/vigia_tr.log` (tarefa
       agendada das 08:30) e fechar a TASK-002; o `.tr` não tem os trades de 01–03/12.
