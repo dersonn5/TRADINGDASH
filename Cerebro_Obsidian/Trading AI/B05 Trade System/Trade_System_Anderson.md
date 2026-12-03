@@ -214,8 +214,8 @@ Decisão do operador ("castigo, preciso entrar na linha"), vale só para a prova
 3. **Dupla varrida** (varreu um lado e depois o outro, 35 de 109 dias em abr–set): vale só a
    **última**. Em 16/11 a 2ª compra foi contra a última varrida, que era de venda.
 4. **Gatilho no 1 min:** quebra de estrutura (MSS) contra a varrida + FVG. Sem MSS, sem trade.
-5. **Stop atrás do extremo varrido.** Se a distância passa de 265 pts (R$ 265 com 5
-   contratos), não entra: o trade não cabe na mão.
+5. **Stop atrás do extremo varrido.** Se a distância passa de 200 pts (R$ 400 com 10
+   contratos, desde 03/12; era 265 pts com 5), não entra: o trade não cabe na mão.
 6. **Alvo escrito antes de clicar:** o outro lado da barra das 10 (alcançado em 65–70% das
    varridas nos 5 anos, item 8); se a estrutura deixar, a próxima liquidez acima ou abaixo.
 7. **Stop no zero só depois de 1R.** Em 9 dos 16 trades da prova o preço andou 200+ pts a
@@ -255,6 +255,26 @@ O custo de manter 5 contratos: de −R$ 3.552 até a saída em R$ 5.100 faltam R
 contratos cada ponto vale R$ 1, então são 8.652 pontos líquidos. Com a volta a 10 contratos
 no zero seriam 6.102. O alvo de 8 pregões do plano de 11/11 deixa de valer; o prazo da mesa é
 ilimitado.
+
+### Ajuste de 03/12/2026, fim do dia: 10 contratos, stop de 200 pts, −R$ 800 / +R$ 1.700
+
+Decisão do operador depois de 01–03/12 (dois dias no stop do dia, leitura ruim e sem controle;
+hoje +R$ 2.219): **10 contratos fixos até o fim da prova, stop de até 200 pts = R$ 400 por
+trade, o dia acaba em −R$ 800 (2 stops) ou na meta do dia de +R$ 1.700.** Continuam: 3 trades
+no dia, 2 stops encerram, um setup por hora (ajuste acima). O recuo da mão está desligado.
+
+| | Antes (16/11) | Agora (03/12) |
+|---|---|---|
+| Contratos | 5 | 10 (R$ 2 por ponto) |
+| Stop máximo | 265 pts = R$ 265 | 200 pts = R$ 400 |
+| Perda máxima do dia | R$ 1.200 | R$ 800 (a mesa corta em R$ 1.247) |
+| Fim do dia por ganho | R$ 2.400 | meta do dia, R$ 1.700 (a mesa conta até R$ 2.498,50) |
+
+O que muda na execução: o stop máximo encurtou de 265 para 200 pts. Setup das 10 e RPP com
+o extremo varrido a mais de 200 pts da entrada ficam de fora (passo 5): menos trades, não
+stop apertado. A meta de R$ 1.700 = 850 pts com 10 contratos, ~4R de 200 pts: é teto, não alvo
+de cada trade. Código: `cockpit/lib/prova.ts` (`CORTE_PERDA_DIA_RS`, `TETO_GANHO_DIA_RS`,
+`RECUO_ATIVO`) e `cockpit/supabase/migration_prova_10ctt.sql`.
 
 ## 3. Timeframes
 

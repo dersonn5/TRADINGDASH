@@ -26,8 +26,10 @@ Regra de toda fase: o Guardião só lê o Profit e fecha programas; nunca envia,
   - Verify: log `guardiao/dias/<data>/vigia_tr.log` com mudança até ~5 s depois de cada execução
     (caminho A) ou só no fechamento (caminho B: OCR ao vivo + `.tr` na conferência do fim do dia).
 - [ ] TASK-003 — Conferir o leitor contra o relatório do Profit
-  - Notes: o arquivo tem 24/11 a 30/11 e nada de 01/12 a 03/12. Falta saber se houve trade na
-    prova nesses dias (se houve, o `.tr` guarda só uma janela e isso muda o desenho).
+  - Notes: o arquivo tem 24/11 a 30/11 e nada de 01/12 a 03/12, e o Anderson **operou na prova
+    nesses três dias, no Profit da prova** (confirmado em 03/12). Então o `.tr` não é o histórico
+    completo nem o do dia: grava com atraso ou só parte. Para a contagem ao vivo, a TASK-004
+    (OCR) passa a ser o caminho mais provável; a TASK-002 ainda mostra quando ele é escrito.
   - Verify: contagem e resultado de 1 dia iguais ao relatório de operações do Profit.
 - [ ] TASK-004 — Se o caminho B: achar a área de posição/ordens executadas para o OCR
   - Notes: print da tela do Profit da prova com a boleta e a lista de ordens; testar OCR

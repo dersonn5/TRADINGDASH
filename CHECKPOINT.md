@@ -1,6 +1,6 @@
 # Checkpoint — Cognitive Trading (cockpit v2)
 
-Atualizado: 16/11/2026 · Claude
+Atualizado: 03/12/2026 · Claude
 
 ## Onde estamos
 **Prova da mesa Zero7 (plano Pleno), comprada em 11/11/2026: só a prova é operada, a conta real
@@ -11,7 +11,12 @@ está parada** e o plano de fim de ano, suspenso. O cockpit tem dois perfis, Rea
 hora, 2 stops encerram, 5 contratos até o fim da prova. **Desde 03/12: 1 RPP (só com perna de 800 pts até
 09:10) · 2 MAV · 1 CSI a partir das 11:30, no máximo 3 no dia** (Trade System §2.2). O filtro das
 09:10 no checklist do RPP (`migration_rpp_0910.sql`) foi rodado pelo operador em 03/12.
-(Trade System §2.2). Os 16 trades estão no banco (lançados por SQL em 16/11, sem stop e com
+**Desde o fim do dia 03/12: 10 contratos fixos, stop de até 200 pts (R$ 400), o dia acaba em
+−R$ 800 ou na meta do dia de +R$ 1.700, recuo desligado** (Trade System §2.2, ajuste de 03/12 fim
+do dia). De 01 a 03/12 o operador operou sem controle: 2 dias no stop do dia, +R$ 2.219 em 03/12.
+**Guardião** (agente local de trava, gravação e auditoria): PRD v3 aprovado, Fase 0 em andamento
+(`guardiao/BUILD_SPEC.md`).
+Os 16 trades estão no banco (lançados por SQL em 16/11, sem stop e com
 setup a confirmar).
 Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data).
 
@@ -41,12 +46,12 @@ Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data
 - Filtro "Tudo" na Visão Geral (03/11) — prova: teste no verify.ts e print no demo.
 
 ## Próximo
-- [ ] Anderson roda `cockpit/supabase/migration_prova_plano.sql` (2 stops, 3 trades, 5 contratos,
-      R$ 265). Sem ela o banco ainda diz 10 contratos: a mão fica em 5 só pelo recuo, e voltaria
-      a 10 com o acumulado no zero.
-- [ ] Depois disso, conferir logado na conta Prova: card com perda total usada de R$ 3.552, mão de
-      5 contratos "fixa até o fim da prova", Checklist bloqueando antes das 10:00 e entre 11:00 e
-      11:29.
+- [ ] Anderson roda `cockpit/supabase/migration_prova_10ctt.sql` (10 contratos, R$ 400, 2 stops,
+      3 trades). Sem ela o banco fica com a mão antiga e o gate recusa o trade de 10 contratos.
+- [ ] Depois disso, conferir logado na conta Prova: mão de 10 contratos "fixa até o fim da prova ·
+      risco máximo de R$ 400", Checklist recusando stop acima de 200 pts com 10 contratos.
+- [ ] Guardião: depois do pregão de 04/12, ler `guardiao/dias/2026-12-04/vigia_tr.log` (tarefa
+      agendada das 08:30) e fechar a TASK-002; o `.tr` não tem os trades de 01–03/12.
 - [ ] Card da prova: a linha de ritmo ainda fala em fechar em 8 pregões (`PREGOES_ALVO`), alvo do
       plano de 10 contratos. Decidir com o operador se sai ou muda.
 - [ ] Trades da prova: faltam setup, gatilho, stop planejado e nota de cada um (lançados com

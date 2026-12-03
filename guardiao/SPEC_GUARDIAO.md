@@ -103,7 +103,7 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 **Auditoria**
 - **FR-011** Pelos números (sem IA, custo zero): para cada trade, com os candles do cache do
   Profit e o trade detectado: janela e setup da hora; varrida antes da entrada; última varrida
-  (dupla); distância do stop até 265 pts; perna de 800 pts até 09:10 (RPP); preço chegou a 1R
+  (dupla); distância do stop dentro do máximo da conta (200 pts desde 03/12); perna de 800 pts até 09:10 (RPP); preço chegou a 1R
   antes de o stop ir para o zero; resultado contra o alvo escrito.
 - **FR-012** Pelos frames (IA): só o que os números não mostram — entrou antes da quebra de
   estrutura no 1 min? mexeu no stop antes de 1R? saiu antes do alvo sem motivo do plano? Resposta

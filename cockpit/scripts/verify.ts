@@ -1282,15 +1282,16 @@ report(
 
   const rRecuo = calcularProva([tp("2026-11-12", -3200, -1600), tp("2026-11-13", 1000, 500)], prova);
   const rVoltou = calcularProva([tp("2026-11-12", -3200, -1600), tp("2026-11-13", 1000, 500), tp("2026-11-16", 2200, 1100)], prova);
-  report("Prova: recuo em −R$ 3.200 (5 contratos) até o acumulado voltar ao zero (10 contratos)",
-    rRecuo.emRecuo && contratosPermitidos(prova, rRecuo.emRecuo) === 5 && !rVoltou.emRecuo && contratosPermitidos(prova, rVoltou.emRecuo) === 10 && rVoltou.piorAcumulado === -3200,
+  report("Prova: o acumulado em −R$ 3.200 marca o recuo, mas desde 03/12 a mão não desce (10 contratos)",
+    rRecuo.emRecuo && contratosPermitidos(prova, rRecuo.emRecuo) === 10 && !rVoltou.emRecuo && contratosPermitidos(prova, rVoltou.emRecuo) === 10 && rVoltou.piorAcumulado === -3200,
     `recuo=${rRecuo.emRecuo} voltou=${rVoltou.emRecuo} pior=${rVoltou.piorAcumulado}`);
   report("Prova: conta real não recua", contratosPermitidos(real, true) === 3, "");
 
   const zero = calcularProva([], prova);
   const lim = (pnlDia: number, resumo = zero) => avaliarLimitesProva(prova, { pnlDia, resumo });
-  report("Prova: o dia acaba em −R$ 1.200 e em +R$ 2.400, e não antes",
-    lim(-1200).bloqueado && !lim(-1199).bloqueado && lim(2400).bloqueado && !lim(2399).bloqueado, `${lim(-1200).motivos} | ${lim(2400).motivos}`);
+  report("Prova: o dia acaba em −R$ 800 e na meta do dia de +R$ 1.700, e não antes",
+    lim(-800).bloqueado && !lim(-799).bloqueado && lim(1700).bloqueado && !lim(1699).bloqueado && lim(1700).motivos.some((m) => m.includes("meta do dia")),
+    `${lim(-800).motivos} | ${lim(1700).motivos}`);
   report("Prova: conta real não usa os limites da prova", !avaliarLimitesProva(real, { pnlDia: -5000, resumo: zero }).bloqueado, "");
 
   const cincoDias = ["2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"];
@@ -1303,7 +1304,7 @@ report(
   const risco = (riscoRs: number, pnlDia: number, resumo = zero) => validarRiscoProva(prova, riscoRs, { pnlDia, resumo });
   const quaseFora = calcularProva([tp("2026-11-12", -6200, -3100)], prova);
   report("Prova: risco do trade (teto R$ 530, cabe no dia, cabe na perda total)",
-    risco(400, 0).length === 0 && risco(531, 0).length === 1 && risco(500, -800).length === 1 && risco(400, 0, quaseFora).some((m) => m.includes("perda total")) && risco(400, 0, quaseFora).length === 2 && riscoDoTradeRs(167500, 167300, 10) === 400,
+    risco(400, 0).length === 0 && risco(531, 0).length === 1 && risco(500, -800).length === 1 && risco(400, 0, quaseFora).some((m) => m.includes("perda total")) && risco(400, 0, quaseFora).length === 1 && riscoDoTradeRs(167500, 167300, 10) === 400,
     `${risco(531, 0)} | ${risco(500, -800)} | ${risco(400, 0, quaseFora)}`);
 
   const card = montarProva([tp("2026-11-12", 800, 400), tp("2026-11-13", -400, -200)], prova, "2026-11-13")!;
@@ -1342,9 +1343,9 @@ report(
       avaliarLimitesDia(0, 3, { maxPerdasSeguidas: prova.max_perdas_seguidas, maxOperacoesDia: prova.max_operacoes_dia }).bloqueado &&
       avaliarLimitesDia(2, 2, { maxPerdasSeguidas: prova.max_perdas_seguidas, maxOperacoesDia: prova.max_operacoes_dia }).bloqueado &&
       regrasDaHoraDaConta(real).ABERTURA.maxTrades === 1 && regrasDaHoraDaConta(real).VALIDA.aPartirDeMin === undefined, `cotas=${somaCotas}`);
-  report("Prova: no recuo o risco por trade desce com a mão (R$ 265 com 5 contratos)",
-    riscoMaximoTrade(prova, true) === 265 && riscoMaximoTrade(prova, false) === 530 && riscoMaximoTrade(real, true) === 160 &&
-      risco(265, 0, rRecuo).length === 0 && risco(266, 0, rRecuo).length === 1, `${risco(266, 0, rRecuo)}`);
+  report("Prova: recuo desligado, o risco por trade não desce com o acumulado negativo",
+    riscoMaximoTrade(prova, true) === 530 && riscoMaximoTrade(prova, false) === 530 && riscoMaximoTrade(real, true) === 160 &&
+      risco(530, 0, rRecuo).length === 0 && risco(531, 0, rRecuo).length === 1, `${risco(531, 0, rRecuo)}`);
 
   // Os 16 trades reais da prova até 16/11 (relatório do Profit): −R$ 3.552 bruto em 3 pregões
   const reais: Array<[string, number, number]> = [
@@ -1356,25 +1357,29 @@ report(
   const rReal = calcularProva(reais.map(([d, p, pts]) => tp(d, p, pts)), provaAtual);
   const cardReal = montarProva(reais.map(([d, p, pts]) => tp(d, p, pts)), provaAtual, "2026-11-16")!;
   const blocoReal = (label: string) => cardReal.blocos.find((b) => b.label === label)!;
-  report("Prova real em 16/11: −R$ 3.552 em 3 pregões, mão em 5 contratos, folga de R$ 2.948",
-    rReal.pnlBruto === -3552 && rReal.pregoes === 3 && rReal.emRecuo && contratosPermitidos(provaAtual, rReal.emRecuo) === 5 &&
-      rReal.porDia["2026-11-16"] === -1212 && blocoReal("Perda total usada").valor === "R$ 3.552" && blocoReal("Mão da próxima entrada").valor === "5 contratos",
+  report("Prova real em 16/11: −R$ 3.552 em 3 pregões, folga de R$ 2.948, mão do plano de 03/12 em 10 contratos",
+    rReal.pnlBruto === -3552 && rReal.pregoes === 3 && rReal.emRecuo && contratosPermitidos(provaAtual, rReal.emRecuo) === 10 &&
+      rReal.porDia["2026-11-16"] === -1212 && blocoReal("Perda total usada").valor === "R$ 3.552" && blocoReal("Mão da próxima entrada").valor === "10 contratos",
     `${JSON.stringify(rReal.porDia)} | ${JSON.stringify(cardReal.blocos.map((b) => `${b.label}=${b.valor} (${b.sub})`))}`);
 
-  // 16/11/2026: 5 contratos ate o fim da prova, mesmo com o acumulado de volta ao zero
+  // 03/12/2026: 10 contratos e R$ 400 (200 pts) ate o fim da prova, com o acumulado negativo ou zerado
   const riscoAtual = (riscoRs: number, resumo = zero) => validarRiscoProva(provaAtual, riscoRs, { pnlDia: 0, resumo });
   const maoReal = blocoReal("Mão da próxima entrada");
   const cardZerado = montarProva([tp("2026-11-12", -3552, -1776), tp("2026-11-17", 3600, 3600)], provaAtual, "2026-11-17")!;
   const maoZerado = cardZerado.blocos.find((b) => b.label === "Mão da próxima entrada")!;
-  report("Prova desde 16/11: 5 contratos e R$ 265 fixos, com o acumulado negativo ou de volta ao zero",
-    provaAtual.max_contratos === 5 && provaAtual.max_risco_trade_rs === 265 &&
-      contratosPermitidos(provaAtual, true) === 5 && contratosPermitidos(provaAtual, false) === 5 &&
-      riscoMaximoTrade(provaAtual, true) === 265 && riscoMaximoTrade(provaAtual, false) === 265 &&
-      riscoAtual(265).length === 0 && riscoAtual(266).length === 1 && !riscoAtual(266)[0].includes("mão reduzida") &&
-      riscoAtual(265, rReal).length === 0 && riscoAtual(266, rReal).length === 1 &&
-      maoReal.sub.includes("fixa até o fim da prova") && maoReal.tom === "ok" &&
-      maoZerado.valor === "5 contratos" && maoZerado.sub.includes("fixa até o fim da prova"),
-    `${riscoAtual(266)} | ${maoReal.sub} | ${maoZerado.valor} (${maoZerado.sub})`);
+  report("Prova desde 03/12: 10 contratos e R$ 400 fixos, com o acumulado negativo ou de volta ao zero",
+    provaAtual.max_contratos === 10 && provaAtual.max_risco_trade_rs === 400 &&
+      contratosPermitidos(provaAtual, true) === 10 && contratosPermitidos(provaAtual, false) === 10 &&
+      riscoMaximoTrade(provaAtual, true) === 400 && riscoMaximoTrade(provaAtual, false) === 400 &&
+      riscoAtual(400).length === 0 && riscoAtual(401).length === 1 && !riscoAtual(401)[0].includes("mão reduzida") &&
+      riscoAtual(400, rReal).length === 0 && riscoAtual(401, rReal).length === 1 &&
+      riscoDoTradeRs(167500, 167300, 10) === 400 &&
+      maoReal.sub.includes("fixa até o fim da prova") && maoReal.sub.includes("R$ 400") && maoReal.tom === "ok" &&
+      maoZerado.valor === "10 contratos" && maoZerado.sub.includes("fixa até o fim da prova"),
+    `${riscoAtual(401)} | ${maoReal.sub} | ${maoZerado.valor} (${maoZerado.sub})`);
+  const riscoNoDia = (riscoRs: number, pnlDia: number) => validarRiscoProva(provaAtual, riscoRs, { pnlDia, resumo: zero });
+  report("Prova desde 03/12: depois de um stop de R$ 400, o segundo stop de R$ 400 ainda cabe nos R$ 800; com −R$ 401, não",
+    riscoNoDia(400, -400).length === 0 && riscoNoDia(400, -401).some((m) => m.includes("limite do dia")), `${riscoNoDia(400, -401)}`);
 
   const demoProva = tradesDemoProva("2026-11-12");
   report("Demo: prova fictícia com 10 contratos e no máximo 6 pregões",

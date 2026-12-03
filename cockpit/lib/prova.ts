@@ -21,7 +21,9 @@ import { ESTRATEGIA_BARRA_10, ESTRATEGIA_CONTINUIDADE, ESTRATEGIA_PRIMEIRA_PERNA
  * 09:10 voltou 75% em 7 de 7 dias, a mais lenta em 0 de 6): janela 09:00-12:00 de novo, cada
  * hora com um setup so. 1 RPP na 1a hora (o filtro das 09:10 fica no checklist do RPP,
  * migration_rpp_0910.sql), 2 MAV na 2a, 1 CSI a partir das 11:30. No maximo 3 no dia
- * (max_operacoes_dia), 2 stops encerram (max_perdas_seguidas), 5 contratos (max_contratos).
+ * (max_operacoes_dia), 2 stops encerram (max_perdas_seguidas).
+ * 03/12/2026, fim do dia (decisao do operador): 10 contratos fixos, stop de ate 200 pts (R$ 400),
+ * perda maxima de R$ 800 no dia e meta de R$ 1.700 no dia (CORTE_PERDA_DIA_RS, TETO_GANHO_DIA_RS).
  */
 export const REGRAS_DA_HORA_PROVA: RegrasDaHora = {
   ABERTURA: { ...REGRAS_DA_HORA.ABERTURA, setups: [ESTRATEGIA_PRIMEIRA_PERNA], maxTrades: 1 },
@@ -34,15 +36,22 @@ export function regrasDaHoraDaConta(conta: Conta): RegrasDaHora {
   return conta.tipo === "PROVA" ? REGRAS_DA_HORA_PROVA : REGRAS_DA_HORA;
 }
 
-/** A mesa corta o dia em R$ 1.247; o plano para antes: o proximo stop tem de caber aqui. */
-export const CORTE_PERDA_DIA_RS = 1200;
-/** A mesa so conta ate 50% da meta (R$ 2.498,50) por pregao; acima de R$ 2.400 o dia acaba. */
-export const TETO_GANHO_DIA_RS = 2400;
 /**
- * Metade da folga de R$ 6.500: com esse prejuizo acumulado a mao desce. Desde 16/11/2026 a
- * conta da prova ja tem 5 contratos fixos ate o fim (max_contratos), entao o recuo nao muda
- * nada nela; a regra continua valendo para uma conta de prova com mao maior.
+ * Perda maxima do dia no plano (a mesa corta em R$ 1.247): o proximo stop tem de caber aqui.
+ * 03/12/2026 (decisao do operador): R$ 800 = 2 stops de R$ 400 (10 contratos x 200 pts).
  */
+export const CORTE_PERDA_DIA_RS = 800;
+/**
+ * Meta do dia: bateu, o dia acaba. 03/12/2026 (decisao do operador): R$ 1.700, abaixo do que a
+ * mesa conta por pregao (50% da meta, R$ 2.498,50). Era R$ 2.400.
+ */
+export const TETO_GANHO_DIA_RS = 1700;
+/**
+ * Recuo da mao com prejuizo acumulado de metade da folga de R$ 6.500. Desligado desde
+ * 03/12/2026: o operador decidiu 10 contratos fixos ate o fim da prova, e o risco do dia e
+ * contido pelo corte de R$ 800 e pelo stop de 200 pts. As constantes ficam para religar.
+ */
+export const RECUO_ATIVO = false;
 export const RECUO_PERDA_RS = 3200;
 export const CONTRATOS_RECUO = 5;
 /** Meta de R$ 4.997 mais folga para custos (R$ 0,37 por contrato de WIN). */
@@ -146,7 +155,7 @@ export function calcularProva(trades: TradeProva[], conta: Conta): ResumoProva {
 
 /** Contratos permitidos na entrada: o maximo da conta, ou o recuo quando a prova aperta. */
 export function contratosPermitidos(conta: Conta, emRecuo: boolean): number {
-  if (conta.tipo !== "PROVA" || !emRecuo) return conta.max_contratos;
+  if (conta.tipo !== "PROVA" || !RECUO_ATIVO || !emRecuo) return conta.max_contratos;
   return Math.min(CONTRATOS_RECUO, conta.max_contratos);
 }
 
@@ -189,7 +198,7 @@ export function avaliarLimitesProva(conta: Conta, e: EstadoProva): LimitesDia {
 
   if (e.pnlDia >= TETO_GANHO_DIA_RS) {
     const teto = tetoDoDia(conta);
-    motivos.push(`ganho do dia acima de ${brl(TETO_GANHO_DIA_RS)}: encerra${teto !== null ? ` (a mesa só conta ${brl2(teto)} por pregão)` : ""}`);
+    motivos.push(`meta do dia de ${brl(TETO_GANHO_DIA_RS)} batida: encerra${teto !== null ? ` (a mesa só conta ${brl2(teto)} por pregão)` : ""}`);
   }
 
   if (conta.limite_perda_total_rs !== null && -e.resumo.piorAcumulado >= conta.limite_perda_total_rs) {
@@ -368,7 +377,7 @@ export function montarProva(trades: TradeProva[], conta: Conta, hojeIso: string)
   }
 
   const maoAtual = contratosPermitidos(conta, r.emRecuo);
-  const maoFixa = conta.max_contratos <= CONTRATOS_RECUO; // a conta ja opera na mao do recuo
+  const maoFixa = !RECUO_ATIVO || conta.max_contratos <= CONTRATOS_RECUO;
   blocos.push({
     label: "Mão da próxima entrada",
     valor: `${maoAtual} contratos`,

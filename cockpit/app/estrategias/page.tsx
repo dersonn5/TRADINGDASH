@@ -5,7 +5,7 @@ import Link from "next/link";
 import { DEFAULT_STRATEGIES } from "@/data/strategies";
 import { ESTRATEGIA_PRIMEIRA_PERNA, MAX_CONTRATOS_ESCALONADO, MAX_OPERACOES_DIA, MAX_RISCO_TRADE_RS, MAX_PERDAS_DIA } from "@/lib/gate";
 import { getContaAtiva } from "@/lib/contas";
-import { CONTRATOS_RECUO, CORTE_PERDA_DIA_RS, RECUO_PERDA_RS, TETO_GANHO_DIA_RS, regrasDaHoraDaConta } from "@/lib/prova";
+import { CORTE_PERDA_DIA_RS, TETO_GANHO_DIA_RS, regrasDaHoraDaConta } from "@/lib/prova";
 import { listarTradesDoMes, getDataSaoPaulo, TradeHistorico } from "@/lib/copa-db";
 import { NOMES_COMPLETOS, SIGLAS, rDoTrade, formatarBRL, formatarR, media, somar } from "@/lib/metricas";
 import { CARD, LBL, H2 } from "@/components/v2/estilos";
@@ -47,7 +47,7 @@ export default function EstrategiasPage() {
   const nTrades = (n: number) => `${n} ${n === 1 ? "trade" : "trades"}`;
   const limites =
     conta.tipo === "PROVA"
-      ? `${conta.max_perdas_seguidas} stops encerram · ${conta.max_operacoes_dia} trades no dia (${cotas} por hora: RPP só com perna de 800 pts até 09:10, setup das 10 às 10h, continuidade a partir das 11:30) · ${conta.max_contratos <= CONTRATOS_RECUO ? `${conta.max_contratos} contratos fixos até o fim da prova` : `${conta.max_contratos} contratos fixos, ${CONTRATOS_RECUO} no recuo (−R$ ${RECUO_PERDA_RS.toLocaleString("pt-BR")} acumulado)`} · risco máximo de R$ ${conta.max_risco_trade_rs} por trade · o dia acaba em −R$ ${CORTE_PERDA_DIA_RS.toLocaleString("pt-BR")} ou +R$ ${TETO_GANHO_DIA_RS.toLocaleString("pt-BR")}`
+      ? `${conta.max_perdas_seguidas} stops encerram · ${conta.max_operacoes_dia} trades no dia (${cotas} por hora: RPP só com perna de 800 pts até 09:10, setup das 10 às 10h, continuidade a partir das 11:30) · ${conta.max_contratos} contratos fixos até o fim da prova · risco máximo de R$ ${conta.max_risco_trade_rs} por trade · o dia acaba em −R$ ${CORTE_PERDA_DIA_RS.toLocaleString("pt-BR")} ou na meta do dia de +R$ ${TETO_GANHO_DIA_RS.toLocaleString("pt-BR")}`
       : `${MAX_PERDAS_DIA} stops encerram · ${MAX_OPERACOES_DIA} trades (${cotas}) · 2 a ${conta.max_contratos} contratos na entrada, até ${MAX_CONTRATOS_ESCALONADO} escalonando a favor · perda máxima de R$ ${MAX_RISCO_TRADE_RS} por trade`;
   const horario = d.horarios_validos?.length ? `${d.horarios_validos[0].inicio} – ${d.horarios_validos[d.horarios_validos.length - 1].fim}` : "10:00 – 11:30";
   const fatos = [

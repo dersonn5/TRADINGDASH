@@ -58,10 +58,10 @@ export const CONTA_PROVA_ZERO7: Conta = {
   nome: "Prova Zero7 (Pleno)",
   tipo: "PROVA",
   status: "ATIVA",
-  // 16/11/2026: 5 contratos ate o fim da prova (eram 10), com o risco na mesma distancia de
-  // stop: 265 pts = R$ 265 (eram R$ 530).
-  max_contratos: 5,
-  max_risco_trade_rs: 265,
+  // 03/12/2026 (decisao do operador): 10 contratos fixos ate o fim da prova, stop de ate 200 pts
+  // = R$ 400 por trade; 2 stops = R$ 800, a perda maxima do dia (lib/prova.ts). Era 5 e R$ 265.
+  max_contratos: 10,
+  max_risco_trade_rs: 400,
   // 16/11/2026: 2 stops encerram e 3 trades no dia (eram 3 e 5). Ver REGRAS_DA_HORA_PROVA.
   max_perdas_seguidas: 2,
   max_operacoes_dia: 3,
