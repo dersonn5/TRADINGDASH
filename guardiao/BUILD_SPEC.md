@@ -35,8 +35,20 @@ Regra de toda fase: o Guardião só lê o Profit e fecha programas; nunca envia,
   - Notes: NVIDIA App instalada, gravação habilitada. Lido do registro (só leitura):
     gravação manual **Alt+F9**; Instant Replay liga/desliga Alt+Shift+F10, salvar Alt+F10, buffer
     de 300 s; 1920x1080 a **60 fps**; pasta **`C:\Users\Pc\Videos\NVIDIA`** (C: com 60 GB livres).
-  - Ajuste manual do Anderson na NVIDIA App antes da Fase 2: pasta para o E:, 30 fps, taxa ~10 Mbps.
+  - v3 do PRD: a gravação principal passa a ser do próprio Guardião (ffmpeg + NVENC), sem tecla
+    e sem depender da NVIDIA App; o Alt+F9 fica de reserva. Nenhum ajuste manual necessário.
   - Verify: atalhos lidos em `HKCU\Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS`.
+- [x] TASK-008 — Gravar a tela sem tecla, pelo NVENC
+  - Notes: ffmpeg 9.1 (winget, Gyan) já instalado, com `hevc_nvenc` e o filtro `ddagrab`.
+    A RTX 3070 não codifica AV1 (só H.264/HEVC); usar HEVC.
+  - Verify: em 03/12, `ffmpeg -filter_complex "ddagrab=output_idx=0:framerate=30,hwdownload,format=bgra"
+    -t 5 -c:v hevc_nvenc -b:v 10M -pix_fmt yuv420p teste.mp4` gerou 5,0 s em 1920x1080, 30 fps,
+    HEVC (`ffprobe`). Arquivo de teste apagado.
+- [x] TASK-009 — Como saber se a pré-sessão foi fechada (base do FR-020)
+  - Notes: `fecharPreSessao` (`cockpit/lib/copa-db.ts`) grava `copa_sessions.fechada_em`;
+    `reabrirPreSessao` zera. O Guardião consulta a sessão de hoje da conta Prova:
+    `fechada_em` preenchido = libera o Profit.
+  - Verify: leitura do código (`getSessaoFechadaDoDia`, `fecharPreSessao`).
 - [x] TASK-006 — O que o cockpit grava ao aprovar o checklist (base do FR-018)
   - Notes: `registrarTrade` (`cockpit/lib/copa-db.ts`) insere em `copa_trades` com
     `hora_entrada = agora` e `status = ABERTO`, só depois do gate. Então "entrou sem checklist" =
@@ -55,9 +67,9 @@ Regra de toda fase: o Guardião só lê o Profit e fecha programas; nunca envia,
 Lido do `.tr` (conta da prova): 24/11, 5 trades; **25/11, 18 trades**; 26/11, 4; 27/11, 5;
 30/11, 2 trades com **20 contratos** no primeiro. É exatamente o que a trava do FR-003 corta.
 
-## Phase 1: Contador, trava e interface
+## Phase 1: Contador, trava, portão da pré-sessão e interface
 
-- Goal: FR-001 a FR-007 e FR-015 a FR-019.
+- Goal: FR-001 a FR-007 e FR-015 a FR-021.
 - Reference sections: PRD §5 Trava e Interface; resultado da TASK-002.
 - Tasks: escritas quando a TASK-002 decidir o caminho A ou B (a fonte da contagem muda a
   estrutura do contador).

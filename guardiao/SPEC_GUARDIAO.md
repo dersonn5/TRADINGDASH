@@ -4,6 +4,9 @@ Status: **aprovado pelo Anderson em 03/12/2026** (v2) · Claude · tasks em [BUI
 v2: destravar com senha (decisão do Anderson, 03/12); interface = ícone na bandeja + painel
 flutuante, com o cockpit web instalado como app; IA local (Ollama) proposta para a auditoria.
 Sem API paga: Claude só pelo Claude Code na assinatura Pro (decisão do Anderson, 03/12).
+v3 (pedido do Anderson, 03/12): Profit da prova só abre com a pré-sessão do dia fechada no
+cockpit (FR-020); gravação começa sozinha quando o Profit abre, sem tecla (FR-008); Guardião e
+cockpit conversam pelo Supabase (FR-021).
 
 ## 1. Problema
 
@@ -30,7 +33,9 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 - Contador de trades independente do que o operador lança (lê o Profit).
 - Bloqueio do Profit (as duas instalações), da BlackArrow e dos sites de operação, até 08:30 do
   dia seguinte.
-- Gravação com a NVIDIA (atalho de teclado), recorte por trade e limpeza automática do disco.
+- Portão da pré-sessão: o Profit da prova só abre com a pré-sessão do dia fechada no cockpit.
+- Gravação automática pelo codificador NVIDIA (começa ao abrir o Profit), recorte por trade e
+  limpeza automática do disco.
 - Auditoria: regras pelos números (candles + trades) e IA olhando os frames de cada trade.
 - Resultado da auditoria gravado no Supabase e mostrado no cockpit.
 
@@ -78,8 +83,13 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
   violação: entra no Estado do dia e na auditoria. A trava normal continua valendo.
 
 **Gravação**
-- **FR-008** Liga a gravação da NVIDIA às 08:55 e desliga às 12:05 pelo atalho de teclado
-  (padrão Alt+F9). Confere que o arquivo está crescendo; se não estiver, avisa por voz.
+- **FR-008** **A gravação começa sozinha quando o Profit da prova abre** (depois de passar no
+  FR-020) e para quando ele fecha ou às 12:05, o que vier primeiro. Sem tecla. O próprio Guardião
+  grava com o ffmpeg capturando a tela (Desktop Duplication) e codificando no chip NVENC da RTX
+  3070 (o mesmo codificador que a NVIDIA App usa; quase nada de processador). Grava em pedaços de
+  5 minutos, o que deixa o recorte do FR-009 trivial. Confere que o arquivo está crescendo; se
+  não estiver, avisa por voz. Reserva: o Guardião manda o Alt+F9 da NVIDIA App.
+  Teste de 03/12: 5 s em 1920x1080, 30 fps, HEVC pelo NVENC, gravados certo.
 - **FR-009** Disco (RTX 3070 grava em HEVC; o E: tem ~150 GB livres):
   - gravação do dia em 1080p, 30 fps, ~10 Mbps: ~13 GB temporários;
   - depois do pregão, recorta só os trades (10 min antes até 5 min depois) e recomprime a
@@ -116,7 +126,7 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 - **FR-016** Painel flutuante pequeno, sempre visível, arrastável, por cima do Profit: hora e
   setup da janela atual ("10h · só MAV"), trades e stops do dia ("2/3 · 1 stop"), contagem
   regressiva para a próxima janela ou para a trava. Pode ser escondido, não fechado.
-- **FR-017** Às 08:50 o Guardião abre o cockpit como app do Windows (o site instalado pelo Edge
+- **FR-017** Às 08:30 (ou quando o FR-020 barrar o Profit) o Guardião abre o cockpit como app do Windows (o site instalado pelo Edge
   ou Chrome, em janela própria, sem barra do navegador) no Checklist. Pré-sessão, filtros
   pré-trade, gate e "Fechar o dia" continuam no cockpit, e funcionam também fora do PC.
 - **FR-018** Trade detectado no Profit sem trade lançado e aprovado no Checklist nos 5 minutos
@@ -124,6 +134,22 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
   auditoria. (A Fase 0 confirma o que o cockpit grava no Supabase ao aprovar o checklist.)
 - **FR-019** Alertas durante o pregão são por regra, sem IA: hora da janela, limite chegando,
   violação, trava. Nada depende de modelo para avisar.
+
+**Ligação com o cockpit**
+- **FR-020** **Sem pré-sessão, o Profit da prova não abre.** Se o `profitchart.exe` da pasta
+  `Profit_profitprova` abrir sem a pré-sessão de hoje fechada no cockpit (`copa_sessions.fechada_em`
+  da conta Prova), o Guardião fecha o Profit em até 2 s, avisa por voz e notificação ("faça a
+  pré-sessão") e abre o cockpit na Pré-sessão. Fechou a pré-sessão, o Profit abre normalmente.
+  - Só vale antes do primeiro trade do dia. Depois dele, quem manda é a trava (FR-003/FR-004).
+  - **Nunca impede abrir o Profit se a última posição conhecida não for zero** (ex.: o Profit
+    caiu com trade aberto): reabrir para gerenciar a posição vem antes de qualquer regra.
+  - Supabase fora do ar: bloqueia e avisa; a senha do FR-004a libera, e fica registrado.
+  - O Profit original (`Nelogica\Profit`, conta real e análise) não passa por este portão; entra
+    só na trava do FR-004.
+- **FR-021** O Guardião grava no Supabase o estado do dia (trades contados, stops, trava, motivo,
+  destravamentos) e um sinal de vida a cada 30 s. O cockpit mostra esse estado no Checklist e na
+  Visão Geral, e avisa "Guardião desligado" se o sinal parar por mais de 2 minutos durante o
+  pregão. Credenciais do Guardião: chave pública + login do operador (RLS), num `.env` local.
 
 ## 6. Critério de sucesso
 
@@ -140,7 +166,8 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
   atalho da NVIDIA por programa; onde o Profit mostra posição e ordens para o OCR; o que o
   cockpit grava ao aprovar o checklist. Verify: relatório com o caminho escolhido para o FR-002 e
   um trade real lido.
-- **Fase 1 — Contador, trava e interface (1 semana):** FR-001 a FR-007 e FR-015 a FR-019.
+- **Fase 1 — Contador, trava, portão da pré-sessão e interface (1 semana):** FR-001 a FR-007 e
+  FR-015 a FR-021.
   Verify: 5 pregões com contagem certa; teste da trava em simulador (Profit em conta de
   demonstração) com posição aberta e zerada; destravar com a senha certa e recusar a errada.
 - **Fase 2 — Gravação e disco (2–3 dias):** FR-008 a FR-010. Verify: 3 dias seguidos, recortes
