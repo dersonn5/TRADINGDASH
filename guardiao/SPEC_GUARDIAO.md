@@ -1,6 +1,8 @@
 # PRD — Guardião do pregão (trava + gravação + auditoria)
 
-Status: **rascunho para o Anderson aprovar** · Claude · 03/12/2026
+Status: **rascunho v2 para o Anderson aprovar** · Claude · 03/12/2026
+v2: destravar com senha (decisão do Anderson, 03/12); interface = ícone na bandeja + painel
+flutuante, com o cockpit web instalado como app; IA local (Ollama) proposta para a auditoria.
 Nada de código antes da aprovação deste documento.
 
 ## 1. Problema
@@ -14,19 +16,22 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 ## 2. Objetivo
 
 1. Atingido o limite do dia (3 trades, ou 2 stops seguidos, ou 12:00), **as plataformas de operação
-   ficam fechadas até o dia seguinte, sem senha de desbloqueio**.
+   ficam fechadas até o dia seguinte**; reabrir exige a senha.
 2. Cada pregão gravado, recortado em volta de cada trade, e auditado contra os 7 passos do setup,
    com o resultado no "Fechar o dia" do cockpit.
+3. Custo diário zero no uso normal: alertas por regra, auditoria por IA local.
 
 ## 3. Escopo
 
 **Entra:**
-- Programa local em Python no Windows do operador, iniciando com o sistema.
+- Programa local em Python no Windows do operador, iniciando com o sistema, em segundo plano.
+- Interface local mínima (§5, FR-015 a FR-018): ícone na bandeja, painel flutuante com o estado
+  do dia, notificações do Windows e voz.
 - Contador de trades independente do que o operador lança (lê o Profit).
 - Bloqueio do Profit (as duas instalações), da BlackArrow e dos sites de operação, até 08:30 do
   dia seguinte.
 - Gravação com a NVIDIA (atalho de teclado), recorte por trade e limpeza automática do disco.
-- Auditoria: regras pelos números (candles + trades) e Claude olhando os frames de cada trade.
+- Auditoria: regras pelos números (candles + trades) e IA olhando os frames de cada trade.
 - Resultado da auditoria gravado no Supabase e mostrado no cockpit.
 
 **Não entra (anti-escopo):**
@@ -34,7 +39,9 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
   tela e fecha programas.
 - Fechar o Profit com posição aberta (ver FR-005).
 - Bloquear o celular (impossível pelo PC; ver §8).
-- Desbloqueio por senha, código ou atalho. Decisão do operador: "se tiver a senha eu vou entrar".
+- **Segundo checklist dentro do Guardião.** Os filtros pré-trade, o gate e o "Fechar o dia" já
+  existem no cockpit; duplicar cria duas fontes de verdade. O Guardião abre o cockpit e lê o que
+  foi lançado nele.
 
 ## 4. Entidades
 
@@ -50,7 +57,7 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 ## 5. Requisitos funcionais
 
 **Trava**
-- **FR-001** O Guardião sobe com o Windows (tarefa agendada como SYSTEM) e se reinicia se cair.
+- **FR-001** O Guardião sobe com o Windows (tarefa agendada) e se reinicia se cair.
 - **FR-002** Conta os trades lendo o Profit da prova. Caminho preferido: um arquivo do próprio
   Profit com as ordens (candidato: `Roteamento\33006_...v2.tr`, a investigar na Fase 0). Plano B:
   OCR da área de posição/ordens executadas a cada 2 s.
@@ -58,7 +65,11 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
   conta Prova no Supabase (`max_operacoes_dia`, `max_perdas_seguidas`), não do código.
 - **FR-004** Trava = fechar Profit (`profit` e `profitprova`), BlackArrow e qualquer instância que
   abrir depois, e bloquear por arquivo hosts os sites de operação da corretora e da mesa. Vale
-  até 08:30 do dia seguinte. Sem senha.
+  até 08:30 do dia seguinte.
+- **FR-004a** Destravar só com a senha, definida pelo operador na instalação (guardada como hash,
+  nunca em texto). Destravar fica registrado no Estado do dia e aparece na auditoria e no
+  "Fechar o dia". Sugestão: anotar a senha em papel fora da mesa de operação, para que reabrir
+  exija levantar e buscar.
 - **FR-005** **Com posição aberta, nunca fecha.** Espera a posição zerar e fecha no mesmo segundo.
   Se o gatilho for 12:00 com posição aberta, avisa por voz e fecha ao zerar.
 - **FR-006** Avisos por voz (a Dora já existe no cockpit): "2º trade feito, resta 1", "trava em
@@ -80,54 +91,74 @@ houve paciência para esperar a varrida, ou se o stop foi para o zero antes de 1
 - **FR-010** Se o disco tiver menos de 25 GB livres às 08:50, grava em qualidade menor e avisa.
 
 **Auditoria**
-- **FR-011** Pelos números (sem IA): para cada trade, com os candles do cache do Profit e o
-  trade detectado: janela e setup da hora; varrida antes da entrada; última varrida (dupla);
-  distância do stop até 265 pts; perna de 800 pts até 09:10 (RPP); preço chegou a 1R antes de o
-  stop ir para o zero; resultado contra o alvo escrito.
-- **FR-012** Pelos frames (Claude): só o que os números não mostram — entrou antes da quebra de
+- **FR-011** Pelos números (sem IA, custo zero): para cada trade, com os candles do cache do
+  Profit e o trade detectado: janela e setup da hora; varrida antes da entrada; última varrida
+  (dupla); distância do stop até 265 pts; perna de 800 pts até 09:10 (RPP); preço chegou a 1R
+  antes de o stop ir para o zero; resultado contra o alvo escrito.
+- **FR-012** Pelos frames (IA): só o que os números não mostram — entrou antes da quebra de
   estrutura no 1 min? mexeu no stop antes de 1R? saiu antes do alvo sem motivo do plano? Resposta
-  em formato fixo (JSON), com o frame de cada evidência. Frames recortados no gráfico e na boleta,
-  sem número de conta.
-- **FR-013** Custo: ~1.500 tokens por frame; ~300 frames por dia no Claude Opus 5.5 (US$ 4 por
-  milhão de tokens de entrada) ≈ US$ 1,80/dia; em lote (a análise é depois do pregão), ~US$ 0,90.
+  em formato fixo (JSON), com o frame de cada evidência.
+- **FR-013** IA local primeiro: Ollama com um modelo de visão que caiba nos 8 GB da RTX 3070
+  (candidato: `qwen2.5vl:7b`; a escolha sai do teste da Fase 3). Roda depois das 12:05, nunca
+  durante o pregão (não disputa a placa com o Profit e a gravação). Custo zero.
+- **FR-013a** Se a IA local não passar no teste da Fase 3, só os trades com falha nos números
+  (FR-011) vão para o Claude, com frames recortados no gráfico e na boleta, sem número de conta.
+  Estimativa: ~US$ 0,30 por trade com o Opus 5.5 em lote.
 - **FR-014** Resultado no cockpit, no "Fechar o dia": nota de disciplina do dia, cada trade com
-  os 7 passos e os frames das falhas.
+  os 7 passos, os frames das falhas e os destravamentos por senha.
+
+**Interface**
+- **FR-015** Ícone na bandeja do Windows com a cor do estado: verde (pode operar), amarelo (1
+  trade ou 1 stop restante, ou fora da janela do setup), vermelho (travado). Clique abre o painel.
+- **FR-016** Painel flutuante pequeno, sempre visível, arrastável, por cima do Profit: hora e
+  setup da janela atual ("10h · só MAV"), trades e stops do dia ("2/3 · 1 stop"), contagem
+  regressiva para a próxima janela ou para a trava. Pode ser escondido, não fechado.
+- **FR-017** Às 08:50 o Guardião abre o cockpit como app do Windows (o site instalado pelo Edge
+  ou Chrome, em janela própria, sem barra do navegador) no Checklist. Pré-sessão, filtros
+  pré-trade, gate e "Fechar o dia" continuam no cockpit, e funcionam também fora do PC.
+- **FR-018** Trade detectado no Profit sem trade lançado e aprovado no Checklist nos 5 minutos
+  anteriores conta como violação "entrou sem checklist": aviso por voz na hora e registro na
+  auditoria. (A Fase 0 confirma o que o cockpit grava no Supabase ao aprovar o checklist.)
+- **FR-019** Alertas durante o pregão são por regra, sem IA: hora da janela, limite chegando,
+  violação, trava. Nada depende de modelo para avisar.
 
 ## 6. Critério de sucesso
 
 1. Em 5 pregões seguidos, o Guardião contou exatamente os trades do relatório do Profit.
 2. Em todos os dias que bateram o limite, o Profit fechou em até 5 s depois de zerar e não abriu
-   mais até o dia seguinte; em nenhum dia fechou com posição aberta.
+   mais até o dia seguinte sem a senha; em nenhum dia fechou com posição aberta.
 3. O disco não cresce mais que ~1,1 GB por dia depois da limpeza.
 4. A auditoria de 10 trades bate com a revisão manual do operador em pelo menos 8.
+5. Custo de API no mês: zero se a IA local passar; até ~US$ 10 se não passar.
 
 ## 7. Roadmap (vira build-spec com tasks e Verify depois da aprovação)
 
 - **Fase 0 — Descoberta (1–2 dias):** formato do `.tr` do Roteamento e do `.trd` (negócios);
-  atalho da NVIDIA por programa; onde o Profit mostra posição e ordens para o OCR. Verify:
-  relatório com o caminho escolhido para o FR-002 e um trade real lido.
-- **Fase 1 — Contador + trava (1 semana):** FR-001 a FR-007. Verify: 5 pregões com contagem
-  certa; teste da trava em simulador (Profit em conta de demonstração) com posição aberta e zerada.
+  atalho da NVIDIA por programa; onde o Profit mostra posição e ordens para o OCR; o que o
+  cockpit grava ao aprovar o checklist. Verify: relatório com o caminho escolhido para o FR-002 e
+  um trade real lido.
+- **Fase 1 — Contador, trava e interface (1 semana):** FR-001 a FR-007 e FR-015 a FR-019.
+  Verify: 5 pregões com contagem certa; teste da trava em simulador (Profit em conta de
+  demonstração) com posição aberta e zerada; destravar com a senha certa e recusar a errada.
 - **Fase 2 — Gravação e disco (2–3 dias):** FR-008 a FR-010. Verify: 3 dias seguidos, recortes
   conferidos, gravação inteira apagada, disco medido.
-- **Fase 3 — Auditoria (1 semana):** FR-011 a FR-014. Verify: 10 trades auditados contra a
-  revisão manual.
+- **Fase 3 — Auditoria (1 semana):** FR-011 a FR-014. Verify: os mesmos 10 trades auditados pela
+  IA local e pelo Claude, comparados com a revisão manual; vence a local se acertar 8 de 10.
 
-## 8. Riscos e limites (o operador precisa concordar)
+## 8. Riscos e limites
 
-- **Administrador do PC desliga qualquer coisa.** Sem senha, a trava é forte contra impulso, não
-  contra decisão. Para ficar forte contra decisão: operar numa conta do Windows **sem**
-  administrador e guardar a senha de administrador com outra pessoa (essa senha não destrava o
-  dia; serve só para manutenção do PC). Opcional; decisão do operador.
+- **Com senha, a trava é atrito, não muro.** Ela segura o impulso (fechar, ter de buscar a senha,
+  ficar registrado no fechamento), não a decisão. O registro do destravamento é o que dá peso.
 - **Celular:** com o Profit Mobile logado, a trava é furável. Deslogar/desinstalar durante a prova.
 - **OCR errar a contagem** (plano B do FR-002): mitigado pela conferência com o relatório do
   Profit no fim do dia e pelos 5 pregões de teste antes de valer.
 - **Atualização do Profit** pode mudar a tela ou o arquivo lido: o Guardião avisa por voz quando
   não consegue ler, e nesse caso trava ao primeiro trade (falha segura).
-- **Frames vão para a API da Anthropic:** só gráfico e boleta, recortados.
+- **IA local de 7B lê gráfico pior que o Claude.** Por isso ela só responde perguntas fechadas
+  (sim/não com o frame), os números fazem o grosso, e o teste da Fase 3 decide.
+- **Frames para a API da Anthropic** (só no FR-013a): gráfico e boleta, recortados.
 
 ## 9. Aberto
 
-- Conta do Windows sem administrador (§8): sim ou não?
 - Contar trade de 10 pts ou menos (que a mesa não conta) como trade para a trava? Proposta: sim,
   conta.
