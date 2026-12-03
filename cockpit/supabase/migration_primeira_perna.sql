@@ -31,7 +31,8 @@ ON CONFLICT (strategy_id, versao) DO UPDATE SET score_minimo=EXCLUDED.score_mini
 INSERT INTO copa_strategy_items (version_id, item_id, tipo, peso, ordem, label, ajuda, origem)
 SELECT v.id, x.item_id, x.tipo, x.peso, x.ordem, x.label, x.ajuda, x.origem
   FROM copa_strategy_versions v, (VALUES
-      ('k1', 'KILL', 0::numeric, 0, 'A primeira perna andou 800 pts ou mais a partir da abertura das 09:00', 'Anotar a abertura das 09:00 e o extremo da perna. Menos de 800 pts nao e este setup.', 'ESTIMADO'),
+      -- k1 com o filtro das 09:10 desde 03/12/2026 (migration_rpp_0910.sql)
+      ('k1', 'KILL', 0::numeric, 0, 'A primeira perna fez 800 pts ou mais ATE 09:10 (a partir da abertura das 09:00)', 'Anotar a abertura das 09:00 e a hora em que a perna passou dos 800 pts. Depois das 09:10 nao e este setup: desde 16/11 a perna lenta virou tendencia em 6 de 6 dias.', 'ESTIMADO'),
       ('k2', 'KILL', 0::numeric, 1, 'Nivel dos 75% da perna marcado (o alvo)', 'Alvo = extremo - 75% x (extremo - abertura).', 'ESTIMADO'),
       ('k3', 'KILL', 0::numeric, 2, 'Direcao contra a perna: perna de alta = venda, perna de baixa = compra', 'So depois que o preco parar de fazer extremo novo.', 'ESTIMADO'),
       ('k4', 'KILL', 0::numeric, 3, 'Gatilho de reversao no 1 min (MSS + FVG, BPR, iFVG ou risk entry)', 'Perdeu a entrada, perdeu o trade.', 'ESTIMADO'),

@@ -230,6 +230,27 @@ O contexto da 1ª hora (reversão × continuação) não separou nos 5 anos: nã
 segue = absorção) e o saldo das corretoras na hora da varrida (a maior compradora/vendedora
 continua ou para). Nenhuma das duas tem teste; viram regra só se 20 trades mostrarem diferença.
 
+### Ajuste de 03/12/2026: janela 09:00–12:00, um setup por hora, RPP com filtro das 09:10
+
+Decisão do operador, vale para a prova: **1 RPP na 1ª hora · 2 MAV na 2ª · 1 CSI a partir das
+11:30, no máximo 3 trades no dia**; 2 stops encerram; 5 contratos. O passo a passo do setup das 10
+(acima) continua valendo.
+
+**RPP só se a perna fizer 800 pts até 09:10.** Medido nos candles de 1 min (800 pts a partir da
+abertura, volta de 75% até 12:00):
+
+| A perna faz 800 pts... | abr–set | 26/09–13/11 | 16/11–03/12 |
+|---|---|---|---|
+| até 09:10 | voltou 56 de 70 | 12 de 16 | 7 de 7 |
+| 09:11–09:59 | 15 de 23 | 6 de 6 | 0 de 3 |
+| 10:00 ou depois | 10 de 14 | 4 de 5 | 0 de 3 |
+
+A perna rápida reverte em ~80% dos dias desde abril (2 de cada 3 dias têm perna rápida). A lenta,
+desde 16/11, virou tendência de 1.600 a 5.800 pts em todos os dias. Cuidado: parte das voltas
+completa em 1–2 minutos depois do extremo (27/11, 30/11, 03/12) e não dá entrada; desde 16/11, 4
+das 7 deram 5 minutos ou mais. Script: `profit/rpp_primeira_perna.py profit` (rodar depois de
+`profit/ler_cache_profit.py WINZ26 1`). Checklist do RPP no banco: `migration_rpp_0910.sql`.
+
 O custo de manter 5 contratos: de −R$ 3.552 até a saída em R$ 5.100 faltam R$ 8.652, e com 5
 contratos cada ponto vale R$ 1, então são 8.652 pontos líquidos. Com a volta a 10 contratos
 no zero seriam 6.102. O alvo de 8 pregões do plano de 11/11 deixa de valer; o prazo da mesa é

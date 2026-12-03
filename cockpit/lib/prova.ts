@@ -11,20 +11,22 @@
  * desce quando a prova aperta e a saida e na meta mais uma folga para custos.
  */
 import type { Conta } from "./contas";
-import { ESTRATEGIA_BARRA_10, REGRAS_DA_HORA, type LimitesDia, type RegrasDaHora } from "./gate";
+import { ESTRATEGIA_BARRA_10, ESTRATEGIA_CONTINUIDADE, ESTRATEGIA_PRIMEIRA_PERNA, REGRAS_DA_HORA, type LimitesDia, type RegrasDaHora } from "./gate";
 
 /**
  * Horas da prova. 16/11/2026 (prova em -R$ 3.552 depois de 16 trades): nada na 1a hora (6
  * trades, 6 perdas, -R$ 2.072), 2 trades na hora das 10:00 e 1 a partir das 11:30.
- * 23/11/2026 (decisao do operador, "castigo, preciso entrar na linha"): so a hora das 10:00 e
- * so o setup das 10 (MAV), 2 trades; a 3a hora fecha. 2 stops encerram e 5 contratos ate o fim
- * da prova: max_perdas_seguidas e max_contratos da conta (migration_prova_plano.sql). O
- * max_operacoes_dia do banco (3) nao chega a valer: a cota da hora (2) bloqueia antes.
+ * 23/11/2026: so a hora das 10:00 e so o setup das 10 (MAV), 2 trades.
+ * 03/12/2026 (decisao do operador, com os candles de 16/11 a 03/12: a perna que faz 800 pts ate
+ * 09:10 voltou 75% em 7 de 7 dias, a mais lenta em 0 de 6): janela 09:00-12:00 de novo, cada
+ * hora com um setup so. 1 RPP na 1a hora (o filtro das 09:10 fica no checklist do RPP,
+ * migration_rpp_0910.sql), 2 MAV na 2a, 1 CSI a partir das 11:30. No maximo 3 no dia
+ * (max_operacoes_dia), 2 stops encerram (max_perdas_seguidas), 5 contratos (max_contratos).
  */
 export const REGRAS_DA_HORA_PROVA: RegrasDaHora = {
-  ABERTURA: { ...REGRAS_DA_HORA.ABERTURA, maxTrades: 0 },
+  ABERTURA: { ...REGRAS_DA_HORA.ABERTURA, setups: [ESTRATEGIA_PRIMEIRA_PERNA], maxTrades: 1 },
   PRIME: { ...REGRAS_DA_HORA.PRIME, setups: [ESTRATEGIA_BARRA_10], maxTrades: 2 },
-  VALIDA: { ...REGRAS_DA_HORA.VALIDA, maxTrades: 0 },
+  VALIDA: { ...REGRAS_DA_HORA.VALIDA, setups: [ESTRATEGIA_CONTINUIDADE], maxTrades: 1, aPartirDeMin: 11 * 60 + 30 },
 };
 
 /** Setups e cotas por hora da conta: a prova tem as dela, a real segue o plano por hora. */
