@@ -20,7 +20,9 @@ Regra de toda fase: o Guardião só lê o Profit e fecha programas; nunca envia,
   - Files: `guardiao/vigia_tr.py`
   - Notes: só `os.stat` (nunca abre o arquivo com o Profit aberto). Indício contra: em 03/12 o
     `.tr` e dezenas de outros arquivos têm a mesma hora, 11:06:22, que parece o fechamento.
-    Rodar no próximo pregão: `python -I guardiao/vigia_tr.py` antes de abrir o Profit.
+    Roda sozinho: tarefa agendada do Windows "Guardiao - vigia do .tr", dias úteis às 08:30, sem
+    janela (`pythonw`), para às 13:00. Remover quando a TASK-002 fechar:
+    `Unregister-ScheduledTask -TaskName 'Guardiao - vigia do .tr'`.
   - Verify: log `guardiao/dias/<data>/vigia_tr.log` com mudança até ~5 s depois de cada execução
     (caminho A) ou só no fechamento (caminho B: OCR ao vivo + `.tr` na conferência do fim do dia).
 - [ ] TASK-003 — Conferir o leitor contra o relatório do Profit
