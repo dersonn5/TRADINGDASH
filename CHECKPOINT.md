@@ -9,8 +9,8 @@ está parada** e o plano de fim de ano, suspenso. O cockpit tem dois perfis, Rea
 **A prova está em −R$ 3.552 bruto (−R$ 3.703,70 líquido na mesa) depois de 16 trades em 3 pregões
 (12, 13 e 16/11); a perda total é R$ 6.500.** Em 16/11 o operador mudou o plano da prova: sem 1ª
 hora, 2 stops encerram, 5 contratos até o fim da prova. **Desde 03/12: 1 RPP (só com perna de 800 pts até
-09:10) · 2 MAV · 1 CSI a partir das 11:30, no máximo 3 no dia** (Trade System §2.2). Falta o
-operador rodar `cockpit/supabase/migration_rpp_0910.sql` (filtro das 09:10 no checklist do RPP).
+09:10) · 2 MAV · 1 CSI a partir das 11:30, no máximo 3 no dia** (Trade System §2.2). O filtro das
+09:10 no checklist do RPP (`migration_rpp_0910.sql`) foi rodado pelo operador em 03/12.
 (Trade System §2.2). Os 16 trades estão no banco (lançados por SQL em 16/11, sem stop e com
 setup a confirmar).
 Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data).
