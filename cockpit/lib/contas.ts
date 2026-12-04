@@ -76,8 +76,8 @@ export const CONTA_PROVA_ZERO7: Conta = {
 /** Contas do modo demonstracao: nada disso existe no banco. */
 export const CONTAS_DEMO: Conta[] = [
   { ...CONTA_REAL_PADRAO, id: "demo-real" },
-  // os trades ficticios da prova (lib/demo.ts) tem 10 contratos: a conta do demo segue a mao deles
-  { ...CONTA_PROVA_ZERO7, id: "demo-prova", max_contratos: 10, max_risco_trade_rs: 530 },
+  // a prova do demo segue a conta de verdade (10 contratos, R$ 400 desde 03/12/2026)
+  { ...CONTA_PROVA_ZERO7, id: "demo-prova" },
 ];
 
 const CHAVE = "cognitive-conta";
