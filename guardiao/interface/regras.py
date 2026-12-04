@@ -1,0 +1,193 @@
+"""
+Regras do dia da prova que a interface do Guardiao mostra (SPEC_GUARDIAO.md FR-003, FR-015 a FR-019).
+
+Logica pura, sem Qt: recebe os trades do dia e a hora, devolve a situacao (cor, motivo, trava,
+contagem) e os avisos por regra. Os numeros seguem cockpit/lib/prova.ts (plano de 03/12/2026).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+MAX_TRADES = 3
+MAX_STOPS_SEGUIDOS = 2
+CORTE_PERDA_RS = 800
+META_DIA_RS = 1700
+CONTRATOS = 10
+STOP_MAX_PTS = 200
+RS_POR_PONTO = 0.20 * CONTRATOS  # WIN: R$ 0,20 por ponto por contrato
+RISCO_TRADE_RS = STOP_MAX_PTS * RS_POR_PONTO  # R$ 400
+FIM_DO_DIA_MIN = 12 * 60
+DESTRAVA_MIN = 8 * 60 + 30
+
+
+@dataclass(frozen=True)
+class Hora:
+    chave: str  # "9h"
+    nome: str  # "1ª hora"
+    inicio: int  # minuto do dia, inclusive
+    fim: int  # minuto do dia, exclusive
+    setup: str  # sigla do unico setup da hora
+    detalhe: str
+    max_trades: int
+    libera: int  # antes disso a hora ainda nao libera entrada
+    ultima_entrada: int | None = None  # depois disso a hora nao aceita mais entrada
+
+
+HORAS: tuple[Hora, ...] = (
+    Hora("9h", "1ª hora", 540, 600, "RPP", "perna de 800 pts · entrada até 09:10", 1, 540, 550),
+    Hora("10h", "2ª hora", 600, 660, "MAV", "até 2 trades", 2, 600),
+    Hora("11h", "3ª hora", 660, 720, "CSI", "a partir das 11:30", 1, 690),
+)
+
+
+@dataclass
+class Trade:
+    hora: datetime
+    resultado_rs: float
+    setup: str = ""
+    pontos: float | None = None
+
+    @property
+    def stop(self) -> bool:
+        return self.resultado_rs < 0
+
+
+@dataclass
+class Situacao:
+    cor: str  # "verde" | "amarelo" | "vermelho"
+    titulo: str
+    motivo: str
+    trava: str | None
+    hora: Hora | None
+    trades_na_hora: int
+    resultado_rs: float
+    stops_seguidos: int
+    contagem_texto: str
+    contagem_seg: int
+
+
+def minuto(t: datetime) -> int:
+    return t.hour * 60 + t.minute
+
+
+def hora_do_pregao(t: datetime) -> Hora | None:
+    m = minuto(t)
+    return next((h for h in HORAS if h.inicio <= m < h.fim), None)
+
+
+def stops_seguidos(trades: list[Trade]) -> int:
+    n = 0
+    for tr in reversed(trades):
+        if not tr.stop:
+            break
+        n += 1
+    return n
+
+
+def brl(v: float, sinal: bool = True) -> str:
+    s = f"{abs(v):,.0f}".replace(",", ".")
+    pre = ("+" if v > 0 else "−" if v < 0 else "") if sinal else ""
+    return f"{pre}R$ {s}"
+
+
+def motivo_da_trava(trades: list[Trade], agora: datetime) -> str | None:
+    """Por que o dia acabou, ou None. A ordem e a de gravidade para o operador ler."""
+    resultado = sum(t.resultado_rs for t in trades)
+    if resultado <= -CORTE_PERDA_RS:
+        return f"perda do dia chegou a {brl(-CORTE_PERDA_RS)}"
+    if stops_seguidos(trades) >= MAX_STOPS_SEGUIDOS:
+        return "2 stops seguidos"
+    if resultado >= META_DIA_RS:
+        return f"meta do dia de {brl(META_DIA_RS)} batida"
+    if len(trades) >= MAX_TRADES:
+        return "3 trades no dia"
+    if trades and resultado - RISCO_TRADE_RS < -CORTE_PERDA_RS:
+        return f"o próximo stop de {brl(RISCO_TRADE_RS, False)} não cabe no corte de {brl(CORTE_PERDA_RS, False)}"
+    if minuto(agora) >= FIM_DO_DIA_MIN:
+        return "12:00, fim da janela de operar"
+    return None
+
+
+# Marcos do pregao para a contagem regressiva e para os avisos de hora
+MARCOS: tuple[tuple[int, str, str], ...] = (
+    (540, "abre a 1ª hora", "Começou a primeira hora. Só RPP, um trade, entrada até nove e dez."),
+    (545, "", "Faltam cinco minutos para fechar a entrada da RPP."),
+    (550, "fecha a entrada da RPP", "Entrada da RPP encerrada. Próxima chance: MAV às dez."),
+    (600, "abre a 2ª hora", "Começou a segunda hora. Só MAV, até dois trades."),
+    (660, "abre a 3ª hora", "Começou a terceira hora. CSI só a partir das onze e meia."),
+    (690, "libera o CSI", "CSI liberado. Um trade."),
+    (715, "", "Faltam cinco minutos para a trava do meio-dia."),
+    (720, "trava às 12:00", "Meio-dia. Fim da janela de operar."),
+)
+
+
+def _contagem(agora: datetime, travado: bool) -> tuple[str, int]:
+    if travado:
+        alvo = agora.replace(hour=8, minute=30, second=0, microsecond=0)
+        if agora >= alvo:
+            alvo += timedelta(days=1)
+        s = int((alvo - agora).total_seconds())
+        return "destrava às 08:30", s
+    seg_dia = agora.hour * 3600 + agora.minute * 60 + agora.second
+    for m, texto, _ in MARCOS:
+        if texto and seg_dia < m * 60:
+            return texto, m * 60 - seg_dia
+    return "pregão encerrado", 0
+
+
+def avaliar(trades: list[Trade], agora: datetime, destravado: bool = False) -> Situacao:
+    resultado = sum(t.resultado_rs for t in trades)
+    seguidos = stops_seguidos(trades)
+    h = hora_do_pregao(agora)
+    na_hora = sum(1 for t in trades if h and h.inicio <= minuto(t.hora) < h.fim)
+    trava = None if destravado else motivo_da_trava(trades, agora)
+    texto, seg = _contagem(agora, trava is not None)
+
+    def sit(cor: str, titulo: str, motivo: str) -> Situacao:
+        return Situacao(cor, titulo, motivo, trava, h, na_hora, resultado, seguidos, texto, seg)
+
+    if trava:
+        return sit("vermelho", "TRAVADO", trava)
+    if destravado and minuto(agora) >= FIM_DO_DIA_MIN:
+        return sit("amarelo", "DESTRAVADO POR SENHA", "fora da janela de operar · registrado")
+    m = minuto(agora)
+    if h is None:
+        return sit("amarelo", "AGUARDE", "pregão da prova abre às 09:00")
+    if m < h.libera:
+        return sit("amarelo", "AGUARDE", f"{h.setup} só a partir das {h.libera // 60:02d}:{h.libera % 60:02d}")
+    if h.ultima_entrada is not None and m >= h.ultima_entrada:
+        return sit("amarelo", "AGUARDE", f"entrada da {h.setup} só até {h.ultima_entrada // 60:02d}:{h.ultima_entrada % 60:02d} · próxima: MAV às 10h")
+    if na_hora >= h.max_trades:
+        return sit("amarelo", "AGUARDE", f"cota da {h.chave} usada ({na_hora}/{h.max_trades})")
+    if len(trades) == MAX_TRADES - 1:
+        return sit("amarelo", "ÚLTIMO TRADE", f"{h.chave} · só {h.setup} · é o último trade do dia")
+    if seguidos == MAX_STOPS_SEGUIDOS - 1:
+        return sit("amarelo", "ATENÇÃO", f"{h.chave} · só {h.setup} · mais um stop encerra o dia")
+    resta = h.max_trades - na_hora
+    return sit("verde", "PODE OPERAR", f"{h.chave} · só {h.setup} · {resta} trade{'s' if resta > 1 else ''} na hora")
+
+
+def avisos_de_hora(desde: datetime, ate: datetime) -> list[tuple[str, str]]:
+    """Avisos dos marcos cruzados no intervalo (desde, ate]. Chave unica por dia."""
+    if ate <= desde:
+        return []
+    a, b = desde.hour * 60 + desde.minute + desde.second / 60, ate.hour * 60 + ate.minute + ate.second / 60
+    dia = ate.strftime("%Y-%m-%d")
+    return [(f"{dia}-marco-{m}", fala) for m, _, fala in MARCOS if a < m <= b]
+
+
+def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False) -> list[tuple[str, str]]:
+    """Avisos que dependem dos trades. A chave muda a cada trade, entao cada aviso sai uma vez."""
+    dia = agora.strftime("%Y-%m-%d")
+    n = len(trades)
+    out: list[tuple[str, str]] = []
+    trava = None if destravado else motivo_da_trava(trades, agora)
+    if trava:
+        out.append((f"{dia}-trava-{n}-{trava}", f"Dia encerrado: {trava}. O Profit da prova vai travar."))
+        return out
+    if n == MAX_TRADES - 1:
+        out.append((f"{dia}-ultimo-{n}", "Atenção: próximo trade é o último do dia."))
+    if stops_seguidos(trades) == MAX_STOPS_SEGUIDOS - 1:
+        out.append((f"{dia}-stop1-{n}", "Um stop. Mais um encerra o dia."))
+    return out

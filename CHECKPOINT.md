@@ -15,7 +15,11 @@ hora, 2 stops encerram, 5 contratos até o fim da prova. **Desde 03/12: 1 RPP (s
 −R$ 800 ou na meta do dia de +R$ 1.700, recuo desligado** (Trade System §2.2, ajuste de 03/12 fim
 do dia). De 01 a 03/12 o operador operou sem controle: 2 dias no stop do dia, +R$ 2.219 em 03/12.
 **Guardião** (agente local de trava, gravação e auditoria): PRD v3 aprovado, Fase 0 em andamento
-(`guardiao/BUILD_SPEC.md`).
+(`guardiao/BUILD_SPEC.md`). Interface pronta em modo simulação (`guardiao/interface/`, PySide6):
+bandeja, painel flutuante, tela de trava com senha, portão da pré-sessão, voz e notificação,
+vigia que reabre se cair, instância única. Instalada como `%LOCALAPPDATA%\Programs\Guardiao\Guardiao.exe`
+por `guardiao/interface/build.ps1`; regras em `regras.py` (24 casos em `teste_regras.py`). Falta a
+Fase 1 trocar `FonteSimulada` por dado real (Profit + Supabase) e fazer a trava fechar o Profit.
 Os 16 trades estão no banco (lançados por SQL em 16/11, sem stop e com
 setup a confirmar).
 Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data).

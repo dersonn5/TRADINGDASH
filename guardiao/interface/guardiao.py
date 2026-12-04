@@ -1,0 +1,908 @@
+"""
+Guardiao da prova: interface no Windows (SPEC_GUARDIAO.md FR-004a, FR-015 a FR-020).
+
+Estado atual: SIMULACAO. Os trades vem dos botoes "simular"; nada le o Profit, nada fecha
+programa, nada fala com o Supabase. A fonte de dados real (Fase 1) entra no lugar de
+FonteSimulada sem mexer na tela.
+
+Processo:
+  Guardiao.exe            -> vigia: abre o painel (--painel) e reabre se ele cair
+  Guardiao.exe --painel   -> o programa com bandeja e painel
+Uma instancia so: abrir de novo so mostra o painel que ja esta aberto.
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import logging
+import os
+import subprocess
+import sys
+import time
+import webbrowser
+from datetime import datetime, timedelta
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import regras as R  # noqa: E402
+
+APP = "Guardiao"
+COCKPIT = "https://tradingdash-psi.vercel.app"
+PASTA_DADOS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / APP
+LOG = PASTA_DADOS / "guardiao.log"
+CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+NOME_SERVIDOR = "GuardiaoProva-painel"
+
+# Senha de destravar (FR-004a). Prototipo: 1234. So o hash fica no codigo.
+SAL = b"guardiao-prova-v1"
+HASH_SENHA = hashlib.pbkdf2_hmac("sha256", b"1234", SAL, 200_000).hex()
+
+log = logging.getLogger(APP)
+
+
+def configurar_log():
+    PASTA_DADOS.mkdir(parents=True, exist_ok=True)
+    h = RotatingFileHandler(LOG, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+    log.setLevel(logging.INFO)
+
+
+def comando_proprio(*args: str) -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args]
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    return [str(pythonw if pythonw.exists() else exe), str(Path(__file__).resolve()), *args]
+
+
+# ======================================================================================
+# Vigia: reabre o painel se ele cair. Saida normal (Sair no menu) devolve 0 e encerra.
+# ======================================================================================
+def vigia():
+    configurar_log()
+    quedas: list[float] = []
+    while True:
+        log.info("vigia: abrindo o painel")
+        rc = subprocess.call(comando_proprio("--painel"))
+        if rc == 0:
+            log.info("vigia: painel saiu normalmente")
+            return
+        agora = time.time()
+        quedas = [q for q in quedas if agora - q < 600] + [agora]
+        log.error("vigia: painel caiu (codigo %s), queda %d em 10 min", rc, len(quedas))
+        if len(quedas) >= 5:
+            ctypes.windll.user32.MessageBoxW(
+                None, f"O Guardião caiu 5 vezes em 10 minutos e parou.\n\nLog: {LOG}", "Guardião", 0x10)
+            return
+        time.sleep(3)
+
+
+# ======================================================================================
+# Painel (Qt)
+# ======================================================================================
+def painel():
+    configurar_log()
+    from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSettings, Qt,
+                                QTimer, QUrl, Signal)
+    from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QPainter,
+                               QPainterPath, QPalette, QPen, QPixmap)
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLayout,
+                                   QLineEdit, QMenu, QPushButton, QSizePolicy, QSystemTrayIcon, QVBoxLayout,
+                                   QWidget)
+
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName(APP)
+
+    # ---- uma instancia so ----
+    sock = QLocalSocket()
+    sock.connectToServer(NOME_SERVIDOR)
+    if "--icone" not in sys.argv and sock.waitForConnected(400):
+        sock.write(b"mostrar")
+        sock.waitForBytesWritten(400)
+        sock.disconnectFromServer()
+        log.info("painel: ja havia um aberto, pedi para mostrar")
+        return 0
+
+    def erro_nao_tratado(tipo, valor, tb):
+        log.error("erro nao tratado", exc_info=(tipo, valor, tb))
+
+    sys.excepthook = erro_nao_tratado
+
+    # ---- paleta (cockpit, tema escuro) ----
+    BG, S1, S2, BD, LN = "#000000", "#0A0E10", "#121A1E", "#1B252A", "#141C20"
+    TX, TX2, TX3, AC = "#EAF7FA", "#9DB2B9", "#657A81", "#22D3EE"
+    COR = {"verde": "#34D399", "amarelo": "#F5B53D", "vermelho": "#F87171"}
+    POS, NEG = "#34D399", "#F87171"
+
+    familias = set(QFontDatabase.families())
+    SANS = next((f for f in ("Segoe UI Variable Text", "Segoe UI") if f in familias), "Arial")
+    MONO = next((f for f in ("Cascadia Mono", "Cascadia Code", "Consolas") if f in familias), "Courier New")
+
+    def fonte(tam: float, peso=QFont.Weight.Normal, mono=False) -> QFont:
+        f = QFont(MONO if mono else SANS)
+        f.setPointSizeF(tam)
+        f.setWeight(peso)
+        return f
+
+    def rotulo(texto="", tam=9.0, cor=TX, peso=QFont.Weight.Normal, mono=False) -> QLabel:
+        lb = QLabel(texto)
+        lb.setFont(fonte(tam, peso, mono))
+        lb.setStyleSheet(f"color:{cor}; background:transparent;")
+        return lb
+
+    def hhmmss(seg: int) -> str:
+        return f"{seg // 3600:d}:{(seg % 3600) // 60:02d}:{seg % 60:02d}"
+
+    config = QSettings(APP, "Prova")
+
+    # ---------------------------------------------------------------- fonte de dados
+    class FonteSimulada:
+        """Trades e relogio de mentira. A Fase 1 troca por leitura do Profit + Supabase."""
+        nome = "simulação"
+
+        def __init__(self):
+            self.base_real = datetime.now()
+            self.base_sim = datetime.now().replace(hour=9, minute=5, second=0, microsecond=0)
+            self.trades: list[R.Trade] = []
+            self.destravado = False
+
+        def agora(self) -> datetime:
+            return self.base_sim + (datetime.now() - self.base_real)
+
+        def avancar(self, minutos: int):
+            self.base_sim += timedelta(minutes=minutos)
+
+        def _trade(self, rs: float):
+            agora = self.agora()
+            h = R.hora_do_pregao(agora)
+            self.trades.append(R.Trade(agora, rs, h.setup if h else "—", rs / R.RS_POR_PONTO))
+
+        def gain(self):
+            self._trade(900)
+
+        def stop(self):
+            self._trade(-R.RISCO_TRADE_RS)
+
+        def zerar(self):
+            self.trades.clear()
+            self.destravado = False
+
+    fonte_dados = FonteSimulada()
+
+    # ---------------------------------------------------------------- icone
+    def desenhar_icone(cor: str, tam=64) -> QIcon:
+        pm = QPixmap(tam, tam)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        s = tam / 64
+        escudo = QPainterPath()
+        escudo.moveTo(32 * s, 3 * s)
+        escudo.lineTo(57 * s, 12 * s)
+        escudo.cubicTo(57 * s, 36 * s, 48 * s, 52 * s, 32 * s, 61 * s)
+        escudo.cubicTo(16 * s, 52 * s, 7 * s, 36 * s, 7 * s, 12 * s)
+        escudo.closeSubpath()
+        p.fillPath(escudo, QColor(COR[cor]))
+        p.setPen(QPen(QColor(BG), 2.5 * s))
+        p.drawPath(escudo)
+        p.setPen(QColor(BG))
+        f = QFont(SANS)
+        f.setPixelSize(int(30 * s))
+        f.setWeight(QFont.Weight.Black)
+        p.setFont(f)
+        p.drawText(QRectF(0, 4 * s, tam, tam), Qt.AlignmentFlag.AlignCenter, "G")
+        p.end()
+        return QIcon(pm)
+
+    if "--icone" in sys.argv:  # usado pelo build: grava o escudo em PNG para o .exe
+        desenhar_icone("verde", 256).pixmap(256, 256).save(sys.argv[sys.argv.index("--icone") + 1])
+        return 0
+
+    # ---------------------------------------------------------------- widgets desenhados
+    class Pontos(QWidget):
+        """Bolinhas de x/y (trades usados, stops seguidos)."""
+
+        def __init__(self, total: int, cor_cheia: str):
+            super().__init__()
+            self.total, self.cheias, self.cor = total, 0, cor_cheia
+            self.setFixedSize(total * 16, 14)
+
+        def definir(self, n: int):
+            self.cheias = n
+            self.update()
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for i in range(self.total):
+                r = QRectF(i * 16 + 1, 1, 12, 12)
+                if i < self.cheias:
+                    p.setBrush(QColor(self.cor))
+                    p.setPen(Qt.PenStyle.NoPen)
+                else:
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(QColor(TX3), 1.4))
+                p.drawEllipse(r)
+
+    class BarraDia(QWidget):
+        """Resultado do dia entre o corte (−800) e a meta (+1.700)."""
+
+        def __init__(self):
+            super().__init__()
+            self.valor = 0.0
+            self.setMinimumHeight(34)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        def definir(self, v: float):
+            self.valor = v
+            self.update()
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            w = self.width()
+            lo, hi = -R.CORTE_PERDA_RS, R.META_DIA_RS
+            x = lambda v: 2 + (min(max(v, lo), hi) - lo) / (hi - lo) * (w - 4)  # noqa: E731
+            trilho = QRectF(2, 6, w - 4, 8)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(S2))
+            p.drawRoundedRect(trilho, 4, 4)
+            x0, xv = x(0), x(self.valor)
+            if self.valor:
+                cor = QColor(POS if self.valor > 0 else NEG)
+                p.setBrush(cor)
+                p.drawRoundedRect(QRectF(min(x0, xv), 6, abs(xv - x0), 8), 4, 4)
+            p.setPen(QPen(QColor(TX2), 1.5))
+            p.drawLine(QPointF(x0, 3), QPointF(x0, 17))
+            p.setFont(fonte(7.5, mono=True))
+            p.setPen(QColor(NEG))
+            p.drawText(QRectF(2, 18, 80, 14), Qt.AlignmentFlag.AlignLeft, "−800")
+            p.setPen(QColor(TX3))
+            p.drawText(QRectF(x0 - 20, 18, 40, 14), Qt.AlignmentFlag.AlignCenter, "0")
+            p.setPen(QColor(POS))
+            p.drawText(QRectF(w - 82, 18, 80, 14), Qt.AlignmentFlag.AlignRight, "+1.700")
+
+    class ChipHora(QFrame):
+        def __init__(self, h: R.Hora):
+            super().__init__()
+            self.h = h
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(8, 5, 8, 5)
+            lay.setSpacing(0)
+            self.l1 = rotulo(f"{h.chave}  {h.setup}", 9, TX, QFont.Weight.DemiBold)
+            self.l2 = rotulo("", 7.5, TX3, mono=True)
+            lay.addWidget(self.l1)
+            lay.addWidget(self.l2)
+
+        def definir(self, estado: str, usados: int):
+            self.l2.setText(f"{usados}/{self.h.max_trades} trade{'s' if self.h.max_trades > 1 else ''}")
+            borda, fundo, cor = {
+                "atual": (AC, "rgba(34,211,238,0.10)", TX),
+                "passada": (LN, "transparent", TX3),
+                "futura": (BD, "transparent", TX2),
+            }[estado]
+            self.setStyleSheet(f"ChipHora{{border:1px solid {borda}; border-radius:8px; background:{fundo};}}")
+            self.l1.setStyleSheet(f"color:{cor}; background:transparent;")
+
+    def botao(texto: str, primario=False, perigo=False) -> QPushButton:
+        b = QPushButton(texto)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFont(fonte(9, QFont.Weight.DemiBold if primario else QFont.Weight.Normal))
+        if primario:
+            cor_fundo, cor_texto, hover = (NEG if perigo else AC), BG, ("#FCA5A5" if perigo else "#67E8F9")
+            b.setStyleSheet(
+                f"QPushButton{{background:{cor_fundo}; color:{cor_texto}; border:none; border-radius:8px; padding:8px 16px;}}"
+                f"QPushButton:hover{{background:{hover};}}")
+        else:
+            b.setStyleSheet(
+                f"QPushButton{{background:{S2}; color:{TX}; border:1px solid {BD}; border-radius:8px; padding:6px 12px;}}"
+                f"QPushButton:hover{{border-color:{AC};}}")
+        return b
+
+    def mini_botao(texto: str) -> QPushButton:
+        b = QPushButton(texto)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFont(fonte(8))
+        b.setStyleSheet(
+            f"QPushButton{{background:{S2}; color:{TX2}; border:1px solid {BD}; border-radius:6px; padding:3px 8px;}}"
+            f"QPushButton:hover{{color:{TX}; border-color:{AC};}}")
+        return b
+
+    def icone_botao(texto: str, dica: str) -> QPushButton:
+        b = QPushButton(texto)
+        b.setToolTip(dica)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFixedSize(24, 22)
+        b.setFont(fonte(10))
+        b.setStyleSheet(
+            f"QPushButton{{background:transparent; color:{TX3}; border:none; border-radius:5px;}}"
+            f"QPushButton:hover{{background:{S2}; color:{TX};}}")
+        return b
+
+    # ---------------------------------------------------------------- painel flutuante
+    class Painel(QWidget):
+        simular = Signal(str)
+
+        def __init__(self):
+            super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                             | Qt.WindowType.Tool)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setWindowTitle("Guardião")
+            self._arraste: QPoint | None = None
+            self.compacto = config.value("compacto", False, type=bool)
+
+            fora = QVBoxLayout(self)
+            fora.setContentsMargins(14, 14, 14, 14)
+            self.cartao = QFrame()
+            self.cartao.setObjectName("cartao")
+            self.cartao.setStyleSheet(f"#cartao{{background:{S1}; border:1px solid {BD}; border-radius:14px;}}")
+            sombra = QGraphicsDropShadowEffect(self)
+            sombra.setBlurRadius(28)
+            sombra.setOffset(0, 6)
+            sombra.setColor(QColor(0, 0, 0, 170))
+            self.cartao.setGraphicsEffect(sombra)
+            fora.addWidget(self.cartao)
+
+            lay = QVBoxLayout(self.cartao)
+            lay.setContentsMargins(14, 10, 14, 12)
+            lay.setSpacing(10)
+
+            # topo
+            topo = QHBoxLayout()
+            topo.setSpacing(6)
+            self.icone = QLabel()
+            self.icone.setFixedSize(18, 18)
+            topo.addWidget(self.icone)
+            topo.addWidget(rotulo("GUARDIÃO", 9.5, TX, QFont.Weight.Bold))
+            self.tag = rotulo(fonte_dados.nome.upper(), 7, AC, QFont.Weight.Bold)
+            self.tag.setStyleSheet(f"color:{AC}; background:rgba(34,211,238,0.10); border-radius:4px; padding:1px 5px;")
+            topo.addWidget(self.tag)
+            topo.addStretch()
+            self.relogio = rotulo("", 9.5, TX2, mono=True)
+            topo.addWidget(self.relogio)
+            b_comp = icone_botao("▭", "Modo compacto (ou duplo clique no topo)")
+            b_comp.clicked.connect(self.alternar_compacto)
+            b_esc = icone_botao("–", "Esconder (volta pelo ícone da bandeja)")
+            b_esc.clicked.connect(self.hide)
+            topo.addWidget(b_comp)
+            topo.addWidget(b_esc)
+            lay.addLayout(topo)
+
+            # faixa de estado
+            self.faixa = QFrame()
+            fl = QVBoxLayout(self.faixa)
+            fl.setContentsMargins(12, 8, 12, 9)
+            fl.setSpacing(1)
+            self.l_titulo = rotulo("", 13, TX, QFont.Weight.Bold)
+            self.l_motivo = rotulo("", 9, TX)
+            self.l_motivo.setWordWrap(True)
+            fl.addWidget(self.l_titulo)
+            fl.addWidget(self.l_motivo)
+            lay.addWidget(self.faixa)
+
+            # corpo (some no compacto)
+            self.corpo = QWidget()
+            corpo = QVBoxLayout(self.corpo)
+            corpo.setContentsMargins(0, 0, 0, 0)
+            corpo.setSpacing(12)
+
+            linha_hora = QHBoxLayout()
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            self.l_hora = rotulo("", 17, TX, QFont.Weight.Bold)
+            self.l_detalhe = rotulo("", 8.5, TX3)
+            self.l_detalhe.setWordWrap(True)
+            col.addWidget(self.l_hora)
+            col.addWidget(self.l_detalhe)
+            linha_hora.addLayout(col, 1)
+            col2 = QVBoxLayout()
+            col2.setSpacing(0)
+            self.l_cont = rotulo("", 17, TX, QFont.Weight.DemiBold, mono=True)
+            self.l_cont.setAlignment(Qt.AlignmentFlag.AlignRight)
+            self.l_cont_txt = rotulo("", 8, TX3)
+            self.l_cont_txt.setAlignment(Qt.AlignmentFlag.AlignRight)
+            col2.addWidget(self.l_cont)
+            col2.addWidget(self.l_cont_txt)
+            linha_hora.addLayout(col2)
+            corpo.addLayout(linha_hora)
+
+            chips = QHBoxLayout()
+            chips.setSpacing(6)
+            self.chips = [ChipHora(h) for h in R.HORAS]
+            for c in self.chips:
+                chips.addWidget(c)
+            corpo.addLayout(chips)
+
+            cont = QHBoxLayout()
+            cont.setSpacing(18)
+            for titulo, attr, total, cor in (("Trades", "p_trades", R.MAX_TRADES, AC),
+                                             ("Stops seguidos", "p_stops", R.MAX_STOPS_SEGUIDOS, NEG)):
+                c = QVBoxLayout()
+                c.setSpacing(3)
+                c.addWidget(rotulo(titulo.upper(), 7.5, TX3, QFont.Weight.DemiBold))
+                l = QHBoxLayout()
+                l.setSpacing(6)
+                pts = Pontos(total, cor)
+                setattr(self, attr, pts)
+                lb = rotulo("", 9, TX2, mono=True)
+                setattr(self, attr + "_txt", lb)
+                l.addWidget(pts)
+                l.addWidget(lb)
+                l.addStretch()
+                c.addLayout(l)
+                cont.addLayout(c)
+            cont.addStretch()
+            corpo.addLayout(cont)
+
+            dia = QVBoxLayout()
+            dia.setSpacing(2)
+            cab = QHBoxLayout()
+            cab.addWidget(rotulo("RESULTADO DO DIA", 7.5, TX3, QFont.Weight.DemiBold))
+            cab.addStretch()
+            self.l_result = rotulo("", 11, TX, QFont.Weight.Bold, mono=True)
+            cab.addWidget(self.l_result)
+            dia.addLayout(cab)
+            self.barra = BarraDia()
+            dia.addWidget(self.barra)
+            corpo.addLayout(dia)
+
+            self.lista = QVBoxLayout()
+            self.lista.setSpacing(3)
+            corpo.addWidget(rotulo("TRADES DE HOJE", 7.5, TX3, QFont.Weight.DemiBold))
+            corpo.addLayout(self.lista)
+
+            rod = QHBoxLayout()
+            rod.addWidget(rotulo(f"{R.CONTRATOS} contratos · stop ≤ {R.STOP_MAX_PTS} pts · risco {R.brl(R.RISCO_TRADE_RS, False)}",
+                                 8, TX3))
+            rod.addStretch()
+            self.l_ligacao = rotulo("", 8, TX3)
+            rod.addWidget(self.l_ligacao)
+            corpo.addLayout(rod)
+
+            sim = QHBoxLayout()
+            sim.setSpacing(4)
+            sim.addWidget(rotulo("simular", 7.5, TX3))
+            for texto, chave in (("+ gain", "gain"), ("+ stop", "stop"), ("+15 min", "tempo"),
+                                 ("portão", "portao"), ("zerar", "zerar")):
+                b = mini_botao(texto)
+                b.clicked.connect(lambda _=False, k=chave: self.simular.emit(k))
+                sim.addWidget(b)
+            sim.addStretch()
+            corpo.addLayout(sim)
+
+            lay.addWidget(self.corpo)
+            self.cartao.setFixedWidth(372)
+            fora.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # a janela segue o conteudo
+            self.aplicar_compacto()
+            pos = config.value("posicao")
+            if isinstance(pos, QPoint) and QApplication.screenAt(pos + QPoint(40, 20)) is not None:
+                self.move(pos)
+            else:
+                tela = QApplication.primaryScreen().availableGeometry()
+                self.move(tela.right() - 410, tela.top() + 40)
+
+        # --- compacto / arraste ---
+        def alternar_compacto(self):
+            self.compacto = not self.compacto
+            config.setValue("compacto", self.compacto)
+            self.aplicar_compacto()
+
+        def aplicar_compacto(self):
+            self.corpo.setVisible(not self.compacto)
+            self.adjustSize()
+
+        def mousePressEvent(self, ev):
+            if ev.button() == Qt.MouseButton.LeftButton:
+                self._arraste = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+        def mouseMoveEvent(self, ev):
+            if self._arraste is not None:
+                self.move(ev.globalPosition().toPoint() - self._arraste)
+
+        def mouseReleaseEvent(self, _):
+            if self._arraste is not None:
+                config.setValue("posicao", self.pos())
+            self._arraste = None
+
+        def mouseDoubleClickEvent(self, ev):
+            if ev.position().y() < 50:
+                self.alternar_compacto()
+
+        # --- atualizar ---
+        def mostrar(self, s: R.Situacao, agora: datetime, trades: list[R.Trade]):
+            cor = COR[s.cor]
+            self.icone.setPixmap(desenhar_icone(s.cor, 36).pixmap(18, 18))
+            self.relogio.setText(agora.strftime("%H:%M:%S"))
+            q = QColor(cor)
+            self.faixa.setStyleSheet(
+                f"QFrame{{background:rgba({q.red()},{q.green()},{q.blue()},0.13);"
+                f"border:1px solid rgba({q.red()},{q.green()},{q.blue()},0.55); border-radius:10px;}}")
+            self.l_titulo.setText(s.titulo)
+            self.l_titulo.setStyleSheet(f"color:{cor}; background:transparent; border:none;")
+            self.l_motivo.setText(s.motivo)
+            self.l_motivo.setStyleSheet(f"color:{TX}; background:transparent; border:none;")
+
+            if s.hora:
+                self.l_hora.setText(f"{s.hora.chave} · só {s.hora.setup}")
+                self.l_detalhe.setText(f"{s.hora.nome} · {s.hora.detalhe}")
+            else:
+                self.l_hora.setText("Fora da janela")
+                self.l_detalhe.setText("opera das 09:00 às 12:00")
+            self.l_cont.setText(hhmmss(s.contagem_seg))
+            self.l_cont_txt.setText(s.contagem_texto)
+
+            m = R.minuto(agora)
+            for c in self.chips:
+                usados = sum(1 for t in trades if c.h.inicio <= R.minuto(t.hora) < c.h.fim)
+                estado = "atual" if c.h.inicio <= m < c.h.fim else "passada" if m >= c.h.fim else "futura"
+                c.definir(estado, usados)
+
+            self.p_trades.definir(len(trades))
+            self.p_trades_txt.setText(f"{len(trades)}/{R.MAX_TRADES}")
+            self.p_stops.definir(s.stops_seguidos)
+            self.p_stops_txt.setText(f"{s.stops_seguidos}/{R.MAX_STOPS_SEGUIDOS}")
+
+            self.l_result.setText(R.brl(s.resultado_rs))
+            self.l_result.setStyleSheet(
+                f"color:{POS if s.resultado_rs > 0 else NEG if s.resultado_rs < 0 else TX}; background:transparent;")
+            self.barra.definir(s.resultado_rs)
+
+            assinatura = tuple((t.hora, t.resultado_rs) for t in trades)
+            if assinatura != getattr(self, "_assinatura", None):
+                self._assinatura = assinatura
+                while self.lista.count():
+                    w = self.lista.takeAt(0).widget()
+                    if w:
+                        w.deleteLater()
+                if not trades:
+                    self.lista.addWidget(rotulo("nenhum trade ainda", 8.5, TX3))
+                for t in trades:
+                    linha = QWidget()
+                    hl = QHBoxLayout(linha)
+                    hl.setContentsMargins(8, 4, 8, 4)
+                    linha.setStyleSheet(f"background:{S2}; border-radius:6px;")
+                    hl.addWidget(rotulo(t.hora.strftime("%H:%M"), 8.5, TX2, mono=True))
+                    hl.addWidget(rotulo(t.setup, 8.5, TX, QFont.Weight.DemiBold))
+                    hl.addStretch()
+                    if t.pontos is not None:
+                        hl.addWidget(rotulo(f"{t.pontos:+.0f} pts", 8.5, TX2, mono=True))
+                    hl.addWidget(rotulo(R.brl(t.resultado_rs), 8.5, POS if t.resultado_rs > 0 else NEG,
+                                        QFont.Weight.Bold, mono=True))
+                    self.lista.addWidget(linha)
+                self.adjustSize()
+
+            self.l_ligacao.setText(f"● {fonte_dados.nome}")
+            self.l_ligacao.setStyleSheet(f"color:{AC}; background:transparent;")
+
+    # ---------------------------------------------------------------- telas cheias
+    class TelaAlerta(QWidget):
+        """Fundo escuro na tela inteira com um cartao no meio (trava, portao)."""
+
+        def __init__(self, cor: str, titulo: str, linhas: list[tuple[str, float, str]]):
+            super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                             | Qt.WindowType.Tool)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self.setGeometry(QApplication.primaryScreen().geometry())
+            fora = QVBoxLayout(self)
+            fora.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.cartao = QFrame()
+            self.cartao.setObjectName("c")
+            self.cartao.setFixedWidth(560)
+            self.cartao.setStyleSheet(f"#c{{background:{S1}; border:2px solid {cor}; border-radius:18px;}}")
+            fora.addWidget(self.cartao)
+            self.lay = QVBoxLayout(self.cartao)
+            self.lay.setContentsMargins(36, 30, 36, 28)
+            self.lay.setSpacing(8)
+            ic = QLabel()
+            ic.setPixmap(desenhar_icone({COR["vermelho"]: "vermelho", COR["amarelo"]: "amarelo"}.get(cor, "verde"), 112)
+                         .pixmap(56, 56))
+            ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lay.addWidget(ic)
+            t = rotulo(titulo, 22, cor, QFont.Weight.Black)
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lay.addWidget(t)
+            for texto, tam, c in linhas:
+                lb = rotulo(texto, tam, c)
+                lb.setWordWrap(True)
+                lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.lay.addWidget(lb)
+            self.setWindowOpacity(0)
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.fillRect(self.rect(), QColor(0, 0, 0, 185))
+
+        def abrir(self):
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            self._anim = QPropertyAnimation(self, b"windowOpacity")
+            self._anim.setDuration(220)
+            self._anim.setStartValue(0.0)
+            self._anim.setEndValue(1.0)
+            self._anim.start()
+
+        def tremer(self):
+            a = QPropertyAnimation(self.cartao, b"pos", self)
+            p0 = self.cartao.pos()
+            a.setDuration(320)
+            for i, dx in enumerate((0, -12, 12, -8, 8, -4, 0)):
+                a.setKeyValueAt(i / 6, p0 + QPoint(dx, 0))
+            a.setEasingCurve(QEasingCurve.Type.Linear)
+            a.start()
+            self._tremor = a
+
+    class TelaTrava(TelaAlerta):
+        destravou = Signal()
+
+        def __init__(self, motivo: str, ate: datetime):
+            super().__init__(COR["vermelho"], "PROFIT TRAVADO", [
+                (f"Motivo: {motivo}", 13, TX),
+                (f"O Profit da prova não abre até 08:30 de {ate:%d/%m}.", 10, TX2),
+                ("Simulação: nada foi fechado de verdade.", 8.5, TX3),
+            ])
+            self.lay.addSpacing(14)
+            self.senha = QLineEdit()
+            self.senha.setEchoMode(QLineEdit.EchoMode.Password)
+            self.senha.setPlaceholderText("senha para destravar")
+            self.senha.setFont(fonte(11))
+            self.senha.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.senha.setStyleSheet(
+                f"QLineEdit{{background:{S2}; color:{TX}; border:1px solid {BD}; border-radius:8px; padding:8px;}}"
+                f"QLineEdit:focus{{border-color:{AC};}}")
+            pal = self.senha.palette()
+            pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(TX3))
+            self.senha.setPalette(pal)
+            self.senha.returnPressed.connect(self.tentar)
+            self.lay.addWidget(self.senha)
+            self.aviso = rotulo("destravar fica registrado na auditoria do dia", 8.5, TX3)
+            self.aviso.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lay.addWidget(self.aviso)
+            self.lay.addSpacing(10)
+            bts = QHBoxLayout()
+            b1 = botao("Destravar")
+            b1.clicked.connect(self.tentar)
+            b2 = botao("Entendi, fecho o dia", primario=True, perigo=True)
+            b2.clicked.connect(self.close)
+            bts.addStretch()
+            bts.addWidget(b1)
+            bts.addWidget(b2)
+            bts.addStretch()
+            self.lay.addLayout(bts)
+
+        def tentar(self):
+            dig = hashlib.pbkdf2_hmac("sha256", self.senha.text().encode(), SAL, 200_000).hex()
+            self.senha.clear()
+            if dig == HASH_SENHA:
+                log.warning("DESTRAVADO por senha")
+                self.destravou.emit()
+                self.close()
+            else:
+                log.warning("senha errada ao destravar")
+                self.aviso.setText("senha errada · tentativa registrada")
+                self.aviso.setStyleSheet(f"color:{NEG}; background:transparent;")
+                self.tremer()
+
+    class TelaPortao(TelaAlerta):
+        def __init__(self):
+            super().__init__(COR["amarelo"], "FAÇA A PRÉ-SESSÃO", [
+                ("O Profit da prova foi fechado: a pré-sessão de hoje ainda não foi fechada no cockpit.", 12, TX),
+                ("Fechou a pré-sessão, o Profit abre normalmente.", 10, TX2),
+                ("Simulação: nada foi fechado de verdade.", 8.5, TX3),
+            ])
+            self.lay.addSpacing(16)
+            bts = QHBoxLayout()
+            b1 = botao("Abrir pré-sessão", primario=True)
+            b1.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl(COCKPIT + "/pre-sessao")), self.close()))
+            b2 = botao("Fechar")
+            b2.clicked.connect(self.close)
+            bts.addStretch()
+            bts.addWidget(b1)
+            bts.addWidget(b2)
+            bts.addStretch()
+            self.lay.addLayout(bts)
+
+    # ---------------------------------------------------------------- voz
+    voz = None
+    try:
+        from PySide6.QtCore import QLocale
+        from PySide6.QtTextToSpeech import QTextToSpeech
+        voz = QTextToSpeech()
+        voz.setLocale(QLocale(QLocale.Language.Portuguese, QLocale.Country.Brazil))
+    except Exception:  # sem voz o resto funciona
+        log.exception("voz indisponivel")
+
+    # ---------------------------------------------------------------- abrir com o Windows
+    def autostart_ligado() -> bool:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE_RUN) as k:
+                winreg.QueryValueEx(k, APP)
+                return True
+        except OSError:
+            return False
+
+    def definir_autostart(ligar: bool):
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE_RUN, 0, winreg.KEY_SET_VALUE) as k:
+            if ligar:
+                cmd = comando_proprio()
+                winreg.SetValueEx(k, APP, 0, winreg.REG_SZ, " ".join(f'"{c}"' for c in cmd))
+            else:
+                try:
+                    winreg.DeleteValue(k, APP)
+                except OSError:
+                    pass
+        log.info("abrir com o Windows: %s", ligar)
+
+    # ---------------------------------------------------------------- controle
+    class Guardiao:
+        def __init__(self):
+            self.painel = Painel()
+            self.painel.simular.connect(self.simular)
+            self.ultimo_tick = fonte_dados.agora()
+            self.ja_avisou: set[str] = set()
+            self.cor = None
+            self.trava_aberta = None
+            self.trava_mostrada_para: str | None = None
+
+            self.tray = QSystemTrayIcon(desenhar_icone("verde"))
+            self.tray.setToolTip("Guardião")
+            self.tray.activated.connect(self.clicou_bandeja)
+            menu = QMenu()
+            menu.setStyleSheet(
+                f"QMenu{{background:{S1}; color:{TX}; border:1px solid {BD}; padding:4px;}}"
+                f"QMenu::item{{padding:6px 22px 6px 14px; border-radius:4px;}}"
+                f"QMenu::item:selected{{background:{S2};}}"
+                f"QMenu::item:disabled{{color:{TX3};}}"
+                f"QMenu::separator{{height:1px; background:{BD}; margin:4px 6px;}}")
+            self.m_estado = menu.addAction("")
+            self.m_estado.setEnabled(False)
+            menu.addSeparator()
+            menu.addAction("Mostrar / esconder painel", self.alternar_painel)
+            menu.addAction("Modo compacto", self.painel.alternar_compacto)
+            self.a_voz = menu.addAction("Aviso por voz")
+            self.a_voz.setCheckable(True)
+            self.a_voz.setChecked(config.value("voz", True, type=bool))
+            self.a_voz.toggled.connect(lambda v: config.setValue("voz", v))
+            self.a_auto = menu.addAction("Abrir com o Windows")
+            self.a_auto.setCheckable(True)
+            self.a_auto.setChecked(autostart_ligado())
+            self.a_auto.toggled.connect(definir_autostart)
+            menu.addSeparator()
+            menu.addAction("Abrir Checklist no cockpit", lambda: QDesktopServices.openUrl(QUrl(COCKPIT + "/checklist")))
+            menu.addAction("Abrir Pré-sessão", lambda: QDesktopServices.openUrl(QUrl(COCKPIT + "/pre-sessao")))
+            menu.addSeparator()
+            sim = menu.addMenu("Simulação")
+            sim.setStyleSheet(menu.styleSheet())
+            for texto, chave in (("+ gain (R$ 900)", "gain"), ("+ stop (R$ 400)", "stop"), ("+15 minutos", "tempo"),
+                                 ("Profit aberto sem pré-sessão", "portao"), ("Zerar o dia", "zerar")):
+                sim.addAction(texto, lambda k=chave: self.simular(k))
+            menu.addAction("Abrir pasta do log", lambda: os.startfile(PASTA_DADOS))
+            menu.addSeparator()
+            menu.addAction("Sair", self.sair)
+            self.menu = menu
+            self.tray.setContextMenu(menu)
+            self.tray.show()
+
+            self.servidor = QLocalServer()
+            QLocalServer.removeServer(NOME_SERVIDOR)
+            self.servidor.listen(NOME_SERVIDOR)
+            self.servidor.newConnection.connect(self.pedido_de_fora)
+
+            self.timer = QTimer()
+            self.timer.timeout.connect(self.tick)
+            self.timer.start(250)
+            self.tick()
+            if config.value("painel_visivel", True, type=bool):
+                self.painel.show()
+            log.info("painel aberto (fonte: %s)", fonte_dados.nome)
+
+        def pedido_de_fora(self):
+            c = self.servidor.nextPendingConnection()
+            def ler():
+                msg = bytes(c.readAll()).decode(errors="ignore").strip()
+                if msg.startswith("simular:") and msg[8:] in ("gain", "stop", "tempo", "portao", "zerar"):
+                    self.simular(msg[8:])  # so existe enquanto a fonte e a simulada
+                else:
+                    self.mostrar_painel()
+
+            c.readyRead.connect(ler)
+
+        def mostrar_painel(self):
+            self.painel.show()
+            self.painel.raise_()
+            config.setValue("painel_visivel", True)
+
+        def alternar_painel(self):
+            if self.painel.isVisible():
+                self.painel.hide()
+                config.setValue("painel_visivel", False)
+            else:
+                self.mostrar_painel()
+
+        def clicou_bandeja(self, motivo):
+            if motivo in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+                self.alternar_painel()
+
+        def avisar(self, chave: str, texto: str, critico=False):
+            if chave in self.ja_avisou:
+                return
+            self.ja_avisou.add(chave)
+            log.info("aviso: %s", texto)
+            icone = QSystemTrayIcon.MessageIcon.Critical if critico else QSystemTrayIcon.MessageIcon.Information
+            self.tray.showMessage("Guardião", texto, icone, 6000)
+            if voz is not None and self.a_voz.isChecked():
+                voz.say(texto)
+
+        def simular(self, k: str):
+            log.info("simulacao: %s", k)
+            if k == "portao":
+                self.portao = TelaPortao()
+                self.portao.abrir()
+                self.avisar(f"portao-{time.time()}", "Faça a pré-sessão. O Profit da prova foi fechado.")
+                return
+            s = R.avaliar(fonte_dados.trades, fonte_dados.agora(), fonte_dados.destravado)
+            if k in ("gain", "stop") and s.trava:
+                self.tray.showMessage("Guardião", "Dia travado: trade simulado recusado.",
+                                      QSystemTrayIcon.MessageIcon.Warning, 3000)
+                return
+            {"gain": fonte_dados.gain, "stop": fonte_dados.stop, "tempo": lambda: fonte_dados.avancar(15),
+             "zerar": fonte_dados.zerar}[k]()
+            if k == "zerar":
+                self.ja_avisou.clear()
+                self.trava_mostrada_para = None
+                self.ultimo_tick = fonte_dados.agora()
+            self.tick()
+
+        def tick(self):
+            agora = fonte_dados.agora()
+            trades = fonte_dados.trades
+            s = R.avaliar(trades, agora, fonte_dados.destravado)
+            self.painel.mostrar(s, agora, trades)
+
+            for chave, texto in R.avisos_de_hora(self.ultimo_tick, agora):
+                self.avisar(chave, texto)
+            for chave, texto in R.avisos_de_estado(trades, agora, fonte_dados.destravado):
+                self.avisar(chave, texto, critico="trava" in chave)
+            self.ultimo_tick = agora
+
+            if s.cor != self.cor:
+                log.info("estado: %s · %s", s.titulo, s.motivo)
+                self.cor = s.cor
+                self.tray.setIcon(desenhar_icone(s.cor))
+            self.tray.setToolTip(f"Guardião · {s.titulo}\n{s.motivo}")
+            self.m_estado.setText(f"{s.titulo} · {s.motivo}")
+
+            if s.trava and s.trava != self.trava_mostrada_para:
+                self.trava_mostrada_para = s.trava
+                log.warning("TRAVA: %s", s.trava)
+                ate = agora + timedelta(days=1) if R.minuto(agora) >= R.DESTRAVA_MIN else agora
+                self.trava_aberta = TelaTrava(s.trava, ate)
+                self.trava_aberta.destravou.connect(self.destravou)
+                self.trava_aberta.abrir()
+
+        def destravou(self):
+            fonte_dados.destravado = True
+            self.avisar(f"destravou-{time.time()}", "Destravado por senha. Fica registrado.")
+            self.tick()
+
+        def sair(self):
+            log.info("saiu pelo menu")
+            config.setValue("posicao", self.painel.pos())
+            self.tray.hide()
+            app.exit(0)
+
+    g = Guardiao()  # noqa: F841
+    return app.exec()
+
+
+if __name__ == "__main__":
+    if "--painel" in sys.argv:
+        sys.exit(painel())
+    vigia()
