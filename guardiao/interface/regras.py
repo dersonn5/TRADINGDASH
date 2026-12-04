@@ -200,6 +200,9 @@ FRASE_ULTIMO = "Atenção: próximo trade é o último do dia."
 FRASE_PORTAO = "Faça a pré-sessão. O Profit da prova foi fechado."
 FRASE_DESTRAVOU = "Destravado por senha. Fica registrado."
 FRASE_TESTE = "Guardião ligado. Esta é a voz dos avisos."
+# Pedido do operador (04/12/2026): ao abrir o Guardiao, depois de cada stop e na trava
+FRASE_PROPOSITO = ("Lembre-se do seu propósito. Lembre-se dos momentos e das pessoas pelas quais "
+                   "você luta todos os dias para fazer isso dar certo.")
 
 
 def frases_fixas() -> list[str]:
@@ -207,7 +210,7 @@ def frases_fixas() -> list[str]:
     travas = ["2 stops seguidos", "3 trades no dia", f"meta do dia de {brl(META_DIA_RS)} batida",
               "12:00, fim da janela de operar", f"perda do dia chegou a {brl(CORTE_PERDA_RS, False)}"]
     return ([fala for _, _, fala in MARCOS] + [frase_da_trava(m) for m in travas]
-            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_TESTE])
+            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_TESTE, FRASE_PROPOSITO])
 
 
 def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False) -> list[tuple[str, str]]:
@@ -218,10 +221,13 @@ def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = Fa
     trava = None if destravado else motivo_da_trava(trades, agora)
     if trava:
         out.append((f"{dia}-trava-{n}-{trava}", frase_da_trava(trava)))
+        out.append((f"{dia}-proposito-trava-{n}", FRASE_PROPOSITO))
         return out
     if n == MAX_TRADES - 1:
         out.append((f"{dia}-ultimo-{n}", FRASE_ULTIMO))
     if stops_seguidos(trades) == MAX_STOPS_SEGUIDOS - 1:
         m = margem_stop(trades)
         out.append((f"{dia}-stop1-{n}", f"Um stop. Mais um encerra o dia. Stop máximo agora: {m:.0f} reais."))
+    if trades and trades[-1].stop:
+        out.append((f"{dia}-proposito-{n}", FRASE_PROPOSITO))
     return out

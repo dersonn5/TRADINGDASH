@@ -60,7 +60,10 @@ confere("travado: contagem até 08:30 de amanhã", s.contagem_texto == "destrava
 confere("cruzar 09:59:30 a 10:00:10 dá o aviso da 2ª hora", [k for k, _ in avisos_de_hora(h(9, 59, 30), h(10, 0, 10))] == ["2026-12-04-marco-600"])
 confere("+15 min de 09:00 a 09:15 dá 2 avisos (09:05 e 09:10)", len(avisos_de_hora(h(9, 0), h(9, 15))) == 2)
 confere("tempo parado não avisa", avisos_de_hora(h(10, 0), h(10, 0)) == [])
-confere("1 stop avisa", any("stop1" in k for k, _ in avisos_de_estado([t(9, 3, -400)], h(10, 5))))
-confere("trava avisa só a trava", len(avisos_de_estado([t(9, 3, -400), t(10, 4, -400)], h(10, 5))) == 1)
+um_stop = avisos_de_estado([t(9, 3, -400)], h(10, 5))
+confere("1 stop avisa, e depois vem o propósito", [k.split("-")[3] for k, _ in um_stop] == ["stop1", "proposito"])
+confere("gain não lembra o propósito", not any("proposito" in k for k, _ in avisos_de_estado([t(9, 3, 900)], h(10, 5))))
+trava = avisos_de_estado([t(9, 3, -400), t(10, 4, -400)], h(10, 5))
+confere("trava avisa a trava e depois o propósito", len(trava) == 2 and "propósito" in trava[1][1])
 
 print(f"{ok} casos OK")

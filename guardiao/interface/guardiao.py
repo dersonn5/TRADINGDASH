@@ -482,6 +482,14 @@ def painel():
             rod.addWidget(self.l_ligacao)
             corpo.addLayout(rod)
 
+            proposito = rotulo(f"“{R.FRASE_PROPOSITO}”", 8.5, TX2)
+            proposito.setWordWrap(True)
+            f = proposito.font()
+            f.setItalic(True)
+            proposito.setFont(f)
+            proposito.setStyleSheet(f"color:{TX2}; background:transparent; border-left:2px solid {AC}; padding:2px 0 2px 8px;")
+            corpo.addWidget(proposito)
+
             sim = QHBoxLayout()
             sim.setSpacing(4)
             sim.addWidget(rotulo("simular", 7.5, TX3))
@@ -672,6 +680,7 @@ def painel():
                 (f"Motivo: {motivo}", 13, TX),
                 (f"O Profit da prova não abre até 08:30 de {ate:%d/%m}.", 10, TX2),
                 ("Simulação: nada foi fechado de verdade.", 8.5, TX3),
+                (f"“{R.FRASE_PROPOSITO}”", 11, AC),
             ])
             self.lay.addSpacing(14)
             self.senha = QLineEdit()
@@ -968,6 +977,9 @@ def painel():
             if config.value("painel_visivel", True, type=bool):
                 self.painel.show()
             log.info("painel aberto (fonte: %s)", fonte_dados.nome)
+            # ao abrir, a frase do proposito (se a Dora ainda carrega, toca quando ficar pronta)
+            QTimer.singleShot(1500, lambda: self.avisar(f"{datetime.now():%Y-%m-%d}-proposito-abertura",
+                                                        R.FRASE_PROPOSITO))
 
         def pedido_de_fora(self):
             c = self.servidor.nextPendingConnection()
