@@ -36,7 +36,7 @@ class Hora:
 
 
 HORAS: tuple[Hora, ...] = (
-    Hora("9h", "1ª hora", 540, 600, "RPP", "perna de 800 pts · entrada até 09:10", 1, 540, 550),
+    Hora("9h", "1ª hora", 540, 600, "RPP", "perna de 800 pts até 09:10 · entrada depois vale", 1, 540),
     Hora("10h", "2ª hora", 600, 660, "MAV", "até 2 trades", 2, 600),
     Hora("11h", "3ª hora", 660, 720, "CSI", "a partir das 11:30", 1, 690),
 )
@@ -125,9 +125,10 @@ def motivo_da_trava(trades: list[Trade], agora: datetime) -> str | None:
 # Marcos do pregao para a contagem regressiva e para os avisos de hora
 MARCOS: tuple[tuple[int, str, str], ...] = (
     (530, "", ""),  # 08:50: o Guardiao toca a sequencia do mentor (sequencia_pre_pregao)
-    (540, "abre a 1ª hora", "Começou a primeira hora. Só RPP, um trade, entrada até nove e dez."),
-    (545, "", "Faltam cinco minutos para fechar a entrada da RPP."),
-    (550, "fecha a entrada da RPP", "Entrada da RPP encerrada. Próxima chance: MAV às dez."),
+    # 09:10 e o prazo da PERNA da RPP (800 pts), nao da entrada: a entrada pode vir depois
+    # (gain de 03/12 entrou 09:36). Ver cockpit/supabase/migration_rpp_0910.sql.
+    (540, "abre a 1ª hora", "Começou a primeira hora. Só RPP, um trade. A perna precisa fazer oitocentos pontos até nove e dez."),
+    (550, "prazo da perna da RPP", "Nove e dez. Se a perna não fez oitocentos pontos, hoje não tem RPP."),
     (600, "abre a 2ª hora", "Começou a segunda hora. Só MAV, até dois trades."),
     (660, "abre a 3ª hora", "Começou a terceira hora. CSI só a partir das onze e meia."),
     (690, "libera o CSI", "CSI liberado. Um trade."),

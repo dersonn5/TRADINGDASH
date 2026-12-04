@@ -29,9 +29,9 @@ def confere(nome, cond):
 
 s = avaliar([], h(9, 5))
 confere("09:05 sem trade: verde, RPP", s.cor == "verde" and s.hora.setup == "RPP")
-confere("contagem até fechar entrada da RPP", s.contagem_texto == "fecha a entrada da RPP" and s.contagem_seg == 300)
+confere("contagem até o prazo da perna da RPP", s.contagem_texto == "prazo da perna da RPP" and s.contagem_seg == 300)
 confere("08:50: aguarde", avaliar([], h(8, 50)).titulo == "AGUARDE")
-confere("09:12: entrada da RPP fechada", "09:10" in avaliar([], h(9, 12)).motivo)
+confere("09:32: RPP ainda vale (09:10 é prazo da perna, não da entrada)", avaliar([], h(9, 32)).cor == "verde")
 confere("09:05 com 1 trade na hora: cota usada", "cota" in avaliar([t(9, 2, 900)], h(9, 5)).motivo)
 confere("10:20: MAV verde", avaliar([], h(10, 20)).cor == "verde")
 confere("11:10: CSI ainda não", "11:30" in avaliar([], h(11, 10)).motivo)
@@ -59,7 +59,7 @@ confere("travado: contagem até 08:30 de amanhã", s.contagem_texto == "destrava
 
 # avisos
 confere("cruzar 09:59:30 a 10:00:10 dá o aviso da 2ª hora", [k for k, _ in avisos_de_hora(h(9, 59, 30), h(10, 0, 10))] == ["2026-12-04-marco-600"])
-confere("+15 min de 09:00 a 09:15 dá 2 avisos (09:05 e 09:10)", len(avisos_de_hora(h(9, 0), h(9, 15))) == 2)
+confere("+15 min de 09:00 a 09:15 dá 1 aviso (09:10, prazo da perna)", len(avisos_de_hora(h(9, 0), h(9, 15))) == 1)
 confere("tempo parado não avisa", avisos_de_hora(h(10, 0), h(10, 0)) == [])
 M = MENTOR_PADRAO
 um_stop = avisos_de_estado([t(9, 3, -400)], h(10, 5), mentor=M)
