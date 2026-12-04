@@ -209,6 +209,8 @@ FRASE_ULTIMO = "Atenção: próximo trade é o último do dia."
 FRASE_PORTAO = "Faça a pré-sessão. O Profit da prova foi fechado."
 FRASE_DESTRAVOU = "Destravado por senha. Fica registrado."
 FRASE_TESTE = "Guardião ligado. Esta é a voz dos avisos."
+FRASE_PROFIT_BLOQUEADO = "O Profit está travado até amanhã, às oito e meia."
+FRASE_FECHE_PROFIT = "Dia encerrado. Zere a posição e feche o Profit."
 # Pedido do operador (04/12/2026): ao abrir o Guardiao, depois de cada stop e na trava
 FRASE_PROPOSITO = ("Lembre-se do seu propósito. Lembre-se dos momentos e das pessoas pelas quais "
                    "você luta todos os dias para fazer isso dar certo.")
@@ -219,7 +221,7 @@ def frases_fixas() -> list[str]:
     travas = ["2 stops seguidos", "3 trades no dia", f"meta do dia de {brl(META_DIA_RS)} batida",
               "12:00, fim da janela de operar", "perda"]
     return ([FRASE_PROPOSITO, FRASE_TESTE] + [fala for _, _, fala in MARCOS] + [frase_da_trava(m) for m in travas]
-            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU]
+            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_PROFIT_BLOQUEADO, FRASE_FECHE_PROFIT]
             + [frase_do_stop(v) for v in range(int(RISCO_MAX_TRADE_RS), -1, -10)])
 
 

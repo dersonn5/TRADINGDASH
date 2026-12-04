@@ -1035,6 +1035,10 @@ def painel():
             self.a_auto.setCheckable(True)
             self.a_auto.setChecked(autostart_ligado())
             self.a_auto.toggled.connect(definir_autostart)
+            self.a_trava = menu.addAction("Travar o Profit de verdade")
+            self.a_trava.setCheckable(True)
+            self.a_trava.setChecked(config.value("trava_real", True, type=bool))
+            self.a_trava.toggled.connect(self.mudou_trava_real)
             menu.addSeparator()
             menu.addAction("Abrir Checklist no cockpit", lambda: QDesktopServices.openUrl(QUrl(COCKPIT + "/checklist")))
             menu.addAction("Abrir Pré-sessão", lambda: QDesktopServices.openUrl(QUrl(COCKPIT + "/pre-sessao")))
@@ -1056,10 +1060,16 @@ def painel():
             self.servidor.listen(NOME_SERVIDOR)
             self.servidor.newConnection.connect(self.pedido_de_fora)
 
+            self.sit: R.Situacao | None = None
+            self.trava_desde: float | None = None  # quando o dia travou (time.time)
+            self.avisou_aberto: set[int] = set()  # Profits abertos antes da trava, ja avisados
             self.timer = QTimer()
             self.timer.timeout.connect(self.tick)
             self.timer.start(250)
             self.tick()
+            self.timer_profit = QTimer()
+            self.timer_profit.timeout.connect(self.vigiar_profit)
+            self.timer_profit.start(700)
             if config.value("painel_visivel", True, type=bool):
                 self.painel.show()
             log.info("painel aberto (fonte: %s)", fonte_dados.nome)
@@ -1143,13 +1153,61 @@ def painel():
             self.tray.setToolTip(f"Guardião · {s.titulo}\n{s.motivo}")
             self.m_estado.setText(f"{s.titulo} · {s.motivo}")
 
+            self.sit = s
+            if s.trava and self.trava_desde is None:
+                self.trava_desde = time.time()
+            elif not s.trava:
+                self.trava_desde = None
+                self.avisou_aberto.clear()
+
             if s.trava and s.trava != self.trava_mostrada_para:
                 self.trava_mostrada_para = s.trava
                 log.warning("TRAVA: %s", s.trava)
-                ate = agora + timedelta(days=1) if R.minuto(agora) >= R.DESTRAVA_MIN else agora
-                self.trava_aberta = TelaTrava(s.trava, ate)
-                self.trava_aberta.destravou.connect(self.destravou)
-                self.trava_aberta.abrir()
+                self.abrir_tela_trava()
+
+        def abrir_tela_trava(self):
+            if self.trava_aberta is not None or self.sit is None or not self.sit.trava:
+                return
+            agora = fonte_dados.agora()
+            ate = agora + timedelta(days=1) if R.minuto(agora) >= R.DESTRAVA_MIN else agora
+            self.trava_aberta = TelaTrava(self.sit.trava, ate)
+            self.trava_aberta.destravou.connect(self.destravou)
+            self.trava_aberta.destroyed.connect(lambda *_: setattr(self, "trava_aberta", None))
+            self.trava_aberta.abrir()
+
+        def mudou_trava_real(self, ligada: bool):
+            config.setValue("trava_real", ligada)
+            log.warning("trava real do Profit: %s", "LIGADA" if ligada else "DESLIGADA")
+
+        def vigiar_profit(self):
+            """
+            Com o dia travado, fecha na hora todo profitchart.exe aberto DEPOIS da trava (os dois
+            Profits, pela pasta Nelogica). Um Profit que ja estava aberto quando travou NAO e fechado:
+            sem leitura da posicao (Fase 1) nao ha como garantir que esta zerado. So avisa.
+            """
+            if self.trava_desde is None or not self.a_trava.isChecked():
+                return
+            import psutil
+            for p in psutil.process_iter(["name", "exe", "create_time"]):
+                try:
+                    if (p.info["name"] or "").lower() != "profitchart.exe" or "nelogica" not in (p.info["exe"] or "").lower():
+                        continue
+                    if p.info["create_time"] >= self.trava_desde - 1:
+                        pasta = Path(p.info["exe"]).parent.name
+                        p.kill()
+                        log.warning("TRAVA: fechei o Profit aberto depois da trava (pid %s, %s)", p.pid, pasta)
+                        self.tray.showMessage("Guardião", f"Profit travado ({pasta}). Só abre amanhã às 08:30.",
+                                              QSystemTrayIcon.MessageIcon.Critical, 5000)
+                        self.avisar(f"bloqueou-{int(time.time() // 20)}", R.FRASE_PROFIT_BLOQUEADO, critico=True)
+                        self.abrir_tela_trava()
+                    elif p.pid not in self.avisou_aberto:
+                        self.avisou_aberto.add(p.pid)
+                        log.warning("TRAVA: Profit aberto antes da trava (pid %s), nao fecho: posicao desconhecida", p.pid)
+                        self.avisar(f"feche-{p.pid}", R.FRASE_FECHE_PROFIT, critico=True)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+                except Exception:
+                    log.exception("erro ao vigiar o Profit")
 
         def destravou(self):
             fonte_dados.destravado = True
@@ -1157,6 +1215,12 @@ def painel():
             self.tick()
 
         def sair(self):
+            if self.trava_desde is not None and self.a_trava.isChecked():
+                # travado, sair do Guardiao seria o jeito facil de destravar: so com a senha
+                self.tray.showMessage("Guardião", "Dia travado: destrave com a senha antes de sair.",
+                                      QSystemTrayIcon.MessageIcon.Warning, 4000)
+                self.abrir_tela_trava()
+                return
             log.info("saiu pelo menu")
             config.setValue("posicao", self.painel.pos())
             self.tray.hide()
