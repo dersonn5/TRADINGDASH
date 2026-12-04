@@ -193,7 +193,16 @@ def avisos_de_hora(desde: datetime, ate: datetime) -> list[tuple[str, str]]:
 
 
 def frase_da_trava(motivo: str) -> str:
+    # perda sai sem valor (pode ser R$ 812 com stop escorregado): toda frase falada e fixa,
+    # e assim fica gravada no PC e toca mesmo sem internet
+    if motivo.startswith("perda"):
+        motivo = "limite de perda do dia atingido"
     return f"Dia encerrado: {motivo}. O Profit da prova vai travar."
+
+
+def frase_do_stop(margem: float) -> str:
+    """Aviso do primeiro stop. O valor falado desce para o multiplo de 10 (o painel mostra o exato)."""
+    return f"Um stop. Mais um encerra o dia. Stop máximo agora: {int(margem // 10 * 10)} reais."
 
 
 FRASE_ULTIMO = "Atenção: próximo trade é o último do dia."
@@ -208,9 +217,10 @@ FRASE_PROPOSITO = ("Lembre-se do seu propósito. Lembre-se dos momentos e das pe
 def frases_fixas() -> list[str]:
     """Frases que nao dependem de numero: a voz deixa prontas ao abrir."""
     travas = ["2 stops seguidos", "3 trades no dia", f"meta do dia de {brl(META_DIA_RS)} batida",
-              "12:00, fim da janela de operar", f"perda do dia chegou a {brl(CORTE_PERDA_RS, False)}"]
-    return ([fala for _, _, fala in MARCOS] + [frase_da_trava(m) for m in travas]
-            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_TESTE, FRASE_PROPOSITO])
+              "12:00, fim da janela de operar", "perda"]
+    return ([FRASE_PROPOSITO, FRASE_TESTE] + [fala for _, _, fala in MARCOS] + [frase_da_trava(m) for m in travas]
+            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU]
+            + [frase_do_stop(v) for v in range(int(RISCO_MAX_TRADE_RS), -1, -10)])
 
 
 def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False) -> list[tuple[str, str]]:
@@ -226,8 +236,7 @@ def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = Fa
     if n == MAX_TRADES - 1:
         out.append((f"{dia}-ultimo-{n}", FRASE_ULTIMO))
     if stops_seguidos(trades) == MAX_STOPS_SEGUIDOS - 1:
-        m = margem_stop(trades)
-        out.append((f"{dia}-stop1-{n}", f"Um stop. Mais um encerra o dia. Stop máximo agora: {m:.0f} reais."))
+        out.append((f"{dia}-stop1-{n}", frase_do_stop(margem_stop(trades))))
     if trades and trades[-1].stop:
         out.append((f"{dia}-proposito-{n}", FRASE_PROPOSITO))
     return out

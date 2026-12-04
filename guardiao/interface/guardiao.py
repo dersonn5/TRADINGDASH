@@ -50,6 +50,18 @@ HASH_SENHA = hashlib.pbkdf2_hmac("sha256", b"1234", SAL, 200_000).hex()
 
 log = logging.getLogger(APP)
 
+# Como a Francisca deve ler o que nao e palavra portuguesa (o texto na tela nao muda)
+PRONUNCIA_FRANCISCA = [("RPP", "érre pê pê"), ("MAV", "máv"), ("CSI", "cê ésse í"), ("pts", "pontos"),
+                       ("Profit", "Prófit")]
+
+
+def fala_francisca(texto: str) -> str:
+    import re
+    texto = re.sub(r"[+−-]?R\$\s?([\d.]+)", lambda m: m.group(1).replace(".", "") + " reais", texto)
+    for termo, fala in PRONUNCIA_FRANCISCA:
+        texto = re.sub(rf"(?<![\wÀ-ÿ]){re.escape(termo)}(?![\wÀ-ÿ])", fala, texto)
+    return texto
+
 
 def configurar_log():
     PASTA_DADOS.mkdir(parents=True, exist_ok=True)
@@ -94,7 +106,7 @@ def vigia():
 # ======================================================================================
 def painel():
     configurar_log()
-    from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSettings, Qt,
+    from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, QSettings, Qt,
                                 QTimer, QUrl, Signal)
     from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QPainter,
                                QPainterPath, QPalette, QPen, QPixmap)
@@ -744,25 +756,38 @@ def painel():
             self.lay.addLayout(bts)
 
     # ---------------------------------------------------------------- voz
+    class _SinalVoz(QObject):
+        pronto = Signal(str, str, bool)  # texto, arquivo, deu certo (vem da thread da Francisca)
+
     class Voz:
         """
-        Dora (Kokoro pf_dora, a mesma voz do cockpit). Um processo no venv do Kokoro gera cada
-        frase uma vez e guarda o WAV; as frases fixas ficam prontas ao abrir. Sem o Kokoro, usa
-        a voz do Windows.
+        Voz dos avisos, em camadas:
+          1. Francisca (pt-BR-FranciscaNeural, voz neural da Microsoft pelo edge-tts): brasileira,
+             precisa de internet so para gerar. Todas as frases faladas sao fixas (regras.frases_fixas)
+             e ficam gravadas em MP3 no PC na primeira abertura; depois tocam sem internet.
+          2. Dora (Kokoro pf_dora, a voz do cockpit): so se a Francisca falhar (frase nova sem
+             internet). O motor sobe sob demanda no venv do Kokoro.
+          3. Voz do Windows: ultimo recurso.
         """
         VOZ, VELOCIDADE = "pf_dora", 1.0  # iguais ao voz_worker.py (entram na chave do cache)
+        VOZ_FR = "pt-BR-FranciscaNeural"
+        nome = "Francisca"
 
         def __init__(self):
-            from PySide6.QtCore import QProcess, QProcessEnvironment
+            import queue
+            import threading
             from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
             self.cache = PASTA_DADOS / "voz"
             self.cache.mkdir(parents=True, exist_ok=True)
             self.fila: list[str] = []  # arquivos esperando para tocar
-            self.esperando: dict[str, float] = {}  # texto -> quando pediu (toca quando ficar pronto)
+            self.esperando: dict[str, float] = {}  # Dora: texto -> quando pediu
+            self.esperando_fr: dict[str, float] = {}  # Francisca: texto -> quando pediu
             self.pronto = False
             self.reinicios = 0
             self.windows = None
+            self.proc = None
+            self._seq = 0
 
             self.saida = QAudioOutput()
             self.saida.setVolume(1.0)
@@ -770,54 +795,115 @@ def painel():
             self.player.setAudioOutput(self.saida)
             self.player.mediaStatusChanged.connect(self._status)
 
-            self.proc = None
-            py = Path(config.value("kokoro_python", KOKORO_PYTHON))
-            if py.exists():
-                motor = PASTA_DADOS / "motor_voz"  # sem acento no caminho (eSpeak)
-                motor.mkdir(parents=True, exist_ok=True)
-                for origem in ARQUIVOS_MOTOR_VOZ:
-                    if origem.exists():
-                        (motor / origem.name).write_bytes(origem.read_bytes())
-                self.proc = QProcess()
-                env = QProcessEnvironment.systemEnvironment()
-                env.insert("HF_HUB_OFFLINE", "1")  # sem isso o Kokoro checa a internet e demora minutos
-                env.insert("PYTHONIOENCODING", "utf-8")
-                self.proc.setProcessEnvironment(env)
-                self.proc.setWorkingDirectory(str(motor))
-                self.proc.setProgram(str(py))
-                self.proc.setArguments(["-u", "voz_worker.py", str(self.cache)])
-                self.proc.readyReadStandardOutput.connect(self._ler)
-                self.proc.finished.connect(self._caiu)
-                self.proc.start()
-                log.info("voz: motor da Dora iniciando")
-            else:
-                log.warning("voz: Kokoro nao encontrado em %s, usando a voz do Windows", py)
+            self.sinal = _SinalVoz()
+            self.sinal.pronto.connect(self._francisca_pronta)
+            self.pedidos_fr: queue.PriorityQueue = queue.PriorityQueue()  # (prioridade, ordem, texto)
+            threading.Thread(target=self._laco_francisca, daemon=True).start()
 
-        @property
-        def nome(self) -> str:
-            return "Dora" if self.proc is not None else "voz do Windows"
+        # ---- Francisca ----
+        def arquivo_fr(self, texto: str) -> Path:
+            return self.cache / (hashlib.sha1(f"{self.VOZ_FR}|{texto}".encode("utf-8")).hexdigest()[:16] + ".mp3")
+
+        def _pedir_fr(self, texto: str, prioridade: int):
+            self._seq += 1
+            self.pedidos_fr.put((prioridade, self._seq, texto))
+
+        def _laco_francisca(self):
+            """Thread: gera os MP3 da Francisca um por vez (o aviso pedido agora passa na frente)."""
+            import asyncio
+
+            try:
+                import edge_tts
+            except Exception:
+                log.exception("voz: edge-tts indisponivel, Francisca desligada")
+                edge_tts = None
+            loop = asyncio.new_event_loop()
+            falhas_seguidas = 0
+            while True:
+                _, _, texto = self.pedidos_fr.get()
+                arq = self.arquivo_fr(texto)
+                ok = arq.exists()
+                if not ok and edge_tts is not None:
+                    tmp = arq.with_suffix(".tmp")
+                    try:
+                        com = edge_tts.Communicate(fala_francisca(texto), self.VOZ_FR)
+                        loop.run_until_complete(asyncio.wait_for(com.save(str(tmp)), 20))
+                        os.replace(tmp, arq)
+                        ok, falhas_seguidas = True, 0
+                    except Exception as e:
+                        falhas_seguidas += 1
+                        log.warning("voz: Francisca nao gerou (%s): %s", type(e).__name__, texto[:60])
+                        if falhas_seguidas >= 3:
+                            time.sleep(30)  # sem internet: nao martela, tenta de novo depois
+                self.sinal.pronto.emit(texto, str(arq), ok)
+
+        def _francisca_pronta(self, texto: str, arquivo: str, ok: bool):
+            pedido = self.esperando_fr.pop(texto, None)
+            if pedido is None:
+                return
+            if ok and time.time() - pedido < 90:  # aviso velho nao toca
+                self._tocar(Path(arquivo))
+            elif not ok:
+                self._falar_dora(texto)
+
+        # ---- Dora (reserva) ----
+        def _iniciar_dora(self):
+            from PySide6.QtCore import QProcess, QProcessEnvironment
+
+            py = Path(config.value("kokoro_python", KOKORO_PYTHON))
+            if not py.exists():
+                log.warning("voz: Kokoro nao encontrado em %s", py)
+                return False
+            motor = PASTA_DADOS / "motor_voz"  # sem acento no caminho (eSpeak)
+            motor.mkdir(parents=True, exist_ok=True)
+            for origem in ARQUIVOS_MOTOR_VOZ:
+                if origem.exists():
+                    (motor / origem.name).write_bytes(origem.read_bytes())
+            self.proc = QProcess()
+            env = QProcessEnvironment.systemEnvironment()
+            env.insert("HF_HUB_OFFLINE", "1")  # sem isso o Kokoro checa a internet e demora minutos
+            env.insert("PYTHONIOENCODING", "utf-8")
+            self.proc.setProcessEnvironment(env)
+            self.proc.setWorkingDirectory(str(motor))
+            self.proc.setProgram(str(py))
+            self.proc.setArguments(["-u", "voz_worker.py", str(self.cache)])
+            self.proc.readyReadStandardOutput.connect(self._ler)
+            self.proc.finished.connect(self._caiu)
+            self.proc.start()
+            log.info("voz: Francisca falhou, motor da Dora iniciando como reserva")
+            return True
 
         def arquivo(self, texto: str) -> Path:
             chave = f"{self.VOZ}|{self.VELOCIDADE}|{texto}"
             return self.cache / (hashlib.sha1(chave.encode("utf-8")).hexdigest()[:16] + ".wav")
 
-        def preparar(self, frases: list[str]):
-            """Gera em segundo plano as frases que ainda nao tem audio."""
-            for f in frases:
-                f = " ".join(f.split())
-                if not self.arquivo(f).exists():
-                    self._pedir(f)
-
-        def falar(self, texto: str):
-            texto = " ".join(texto.split())
+        def _falar_dora(self, texto: str):
             arq = self.arquivo(texto)
             if arq.exists():
                 self._tocar(arq)
-            elif self.proc is not None:
-                self.esperando[texto] = time.time()
-                self._pedir(texto)
-            else:
+                return
+            if self.proc is None and (self.reinicios >= 3 or not self._iniciar_dora()):
                 self._windows(texto)
+                return
+            self.esperando[texto] = time.time()
+            self._pedir(texto)
+
+        # ---- entrada ----
+        def preparar(self, frases: list[str]):
+            """Grava em segundo plano as frases que ainda nao tem audio da Francisca."""
+            for f in frases:
+                f = " ".join(f.split())
+                if not self.arquivo_fr(f).exists():
+                    self._pedir_fr(f, 1)
+
+        def falar(self, texto: str):
+            texto = " ".join(texto.split())
+            arq = self.arquivo_fr(texto)
+            if arq.exists():
+                self._tocar(arq)
+            else:
+                self.esperando_fr[texto] = time.time()
+                self._pedir_fr(texto, 0)
 
         def _pedir(self, texto: str):
             if self.proc is not None and self.proc.state() != self.proc.ProcessState.NotRunning:

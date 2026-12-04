@@ -17,9 +17,11 @@ meta do dia de +R$ 1.700, recuo desligado. Desde 04/12 o stop varia por trade: a
 §2.2, ajustes de 03/12 e 04/12). De 01 a 03/12 o operador operou sem controle: 2 dias no stop do dia, +R$ 2.219 em 03/12.
 **Guardião** (agente local de trava, gravação e auditoria): PRD v3 aprovado, Fase 0 em andamento
 (`guardiao/BUILD_SPEC.md`). Interface pronta em modo simulação (`guardiao/interface/`, PySide6):
-bandeja, painel flutuante, tela de trava com senha, portão da pré-sessão, notificação, voz Dora
-(Kokoro do cockpit via `voz_worker.py` no venv `C:\Users\Pc\kokoro-voz`, cache de WAV em
-`%LOCALAPPDATA%\Guardiao\voz`, `HF_HUB_OFFLINE=1` obrigatório: sem ele carrega em ~3 min),
+bandeja, painel flutuante, tela de trava com senha, portão da pré-sessão, notificação, voz
+Francisca (pt-BR-FranciscaNeural via edge-tts; o operador achou a Dora "gringa"): toda frase
+falada é fixa (`regras.frases_fixas`, 79) e fica em MP3 em `%LOCALAPPDATA%\Guardiao\voz`, então
+toca sem internet; reserva Dora (Kokoro, `voz_worker.py`, sobe sob demanda, `HF_HUB_OFFLINE=1`
+obrigatório: sem ele carrega em ~3 min) e por último a voz do Windows,
 vigia que reabre se cair, instância única. Instalada como `%LOCALAPPDATA%\Programs\Guardiao\Guardiao.exe`
 por `guardiao/interface/build.ps1`; regras em `regras.py` (30 casos em `teste_regras.py`). Falta a
 Fase 1 trocar `FonteSimulada` por dado real (Profit + Supabase) e fazer a trava fechar o Profit.
