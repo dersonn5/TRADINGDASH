@@ -691,7 +691,8 @@ def painel():
             super().__init__(COR["vermelho"], "PROFIT TRAVADO", [
                 (f"Motivo: {motivo}", 13, TX),
                 (f"O Profit da prova não abre até 08:30 de {ate:%d/%m}.", 10, TX2),
-                ("Simulação: nada foi fechado de verdade.", 8.5, TX3),
+                ("Profit aberto agora fecha na hora · trades de simulação" if config.value("trava_real", True, type=bool)
+                 else "Trava real desligada: nada é fechado", 8.5, TX3),
                 (f"“{R.FRASE_PROPOSITO}”", 11, AC),
             ])
             self.lay.addSpacing(14)
