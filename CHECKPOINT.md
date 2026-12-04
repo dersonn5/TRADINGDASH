@@ -57,6 +57,11 @@ Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data
 - Filtro "Tudo" na Visão Geral (03/11) — prova: teste no verify.ts e print no demo.
 
 ## Próximo
+- [ ] Voz do Guardião: o operador vai gerar as 26 frases no site da ElevenLabs (lista com a grafia
+      falada em `%LOCALAPPDATA%\Guardiao\voz_baixada\LISTA.txt`) e salvar como 01.mp3 a 26.mp3 nessa
+      pasta, depois do pregão de 04/12. Até lá fica a Francisca.
+- [ ] Guardião ainda é simulação: os trades vêm dos botões; a única trava real automática é a das
+      12:00 (relógio de verdade desde 04/12), que fecha Profit aberto depois dela.
 - [ ] Operador rodar `cockpit/supabase/migration_prova_stop600.sql` (stop de até R$ 600). Depois,
       conferir logado na conta Prova: card "stop de até R$ 600 por trade"; Checklist recusando
       stop acima de 300 pts com 10 contratos e mostrando "margem de stop R$ X de R$ 800".

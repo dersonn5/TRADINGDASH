@@ -261,8 +261,11 @@ def painel():
         nome = "simulação"
 
         def __init__(self):
+            # relogio = hora de verdade (o "+15 min" so adianta para teste). Comecava sempre em
+            # 09:05: aberto as 08:00, o Guardiao chegava as "12:00" as 10:55 e travava o Profit
+            # no meio do pregao.
             self.base_real = datetime.now()
-            self.base_sim = datetime.now().replace(hour=9, minute=5, second=0, microsecond=0)
+            self.base_sim = self.base_real
             self.trades: list[R.Trade] = []
             self.destravado = False
 
