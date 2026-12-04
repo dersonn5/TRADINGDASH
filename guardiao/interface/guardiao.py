@@ -102,6 +102,53 @@ def ler_mentor() -> list[str]:
             if l.strip() and not l.lstrip().startswith("#")]
 
 
+PASTA_BAIXADA = PASTA_DADOS / "voz_baixada"
+MAPA_BAIXADA = PASTA_BAIXADA / "numeros.json"  # frase -> numero (fixo: frase nova ganha o proximo)
+EXTENSOES_AUDIO = (".mp3", ".wav", ".m4a", ".ogg")
+
+
+def arquivo_baixado(n: int) -> Path | None:
+    for nome in (f"{n:02d}", str(n)):
+        for ext in EXTENSOES_AUDIO:
+            p = PASTA_BAIXADA / (nome + ext)
+            if p.exists():
+                return p
+    return None
+
+
+def atualizar_lista_baixada(frases: list[str]) -> dict[str, int]:
+    """
+    Numera as frases e escreve LISTA.txt na pasta voz_baixada: o operador grava cada uma no site
+    da ElevenLabs (ou onde quiser), baixa e salva como 01.mp3, 02.mp3... O numero de uma frase
+    nunca muda; frase nova entra no fim.
+    """
+    PASTA_BAIXADA.mkdir(parents=True, exist_ok=True)
+    try:
+        mapa = json.loads(MAPA_BAIXADA.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        mapa = {}
+    usadas = list(dict.fromkeys(" ".join(f.split()) for f in frases))
+    prox = max(mapa.values(), default=0) + 1
+    for f in usadas:
+        if f not in mapa:
+            mapa[f], prox = prox, prox + 1
+    MAPA_BAIXADA.write_text(json.dumps(mapa, ensure_ascii=False, indent=1), encoding="utf-8")
+    feitas = sum(1 for f in usadas if arquivo_baixado(mapa[f]))
+    linhas = [
+        "VOZ GRAVADA NO SITE - Guardiao",
+        "",
+        "1. No site da ElevenLabs (Text to Speech), escolha a voz e use SEMPRE a mesma.",
+        "2. Cole uma frase por vez, gere, baixe o MP3.",
+        "3. Salve nesta pasta com o numero da frase: 01.mp3, 02.mp3 ... (o nome que o site da nao serve).",
+        "4. Pronto: o Guardiao percebe sozinho. Frase sem arquivo continua com a voz automatica.",
+        "",
+        f"Gravadas: {feitas} de {len(usadas)}",
+        "",
+    ] + [f"{mapa[f]:02d}  {'[OK]' if arquivo_baixado(mapa[f]) else '[  ]'}  {f}" for f in sorted(usadas, key=lambda x: mapa[x])]
+    (PASTA_BAIXADA / "LISTA.txt").write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    return mapa
+
+
 def fala_francisca(texto: str) -> str:
     import re
     texto = re.sub(r"[+−-]?R\$\s?([\d.]+)", lambda m: m.group(1).replace(".", "") + " reais", texto)
@@ -824,8 +871,19 @@ def painel():
         VOZ_FR = "pt-BR-FranciscaNeural"
 
         @property
-        def nome(self) -> str:
+        def nome_auto(self) -> str:
             return "ElevenLabs" if self.eleven and not self.eleven_bloqueada else "Francisca"
+
+        @property
+        def nome(self) -> str:
+            feitas = sum(1 for n in self.baixadas.values() if arquivo_baixado(n)) if self.baixadas else 0
+            if feitas and feitas >= len(self.baixadas):
+                return "voz gravada"
+            return f"voz gravada + {self.nome_auto}" if feitas else self.nome_auto
+
+        def baixado(self, texto: str) -> Path | None:
+            n = self.baixadas.get(texto)
+            return arquivo_baixado(n) if n else None
 
         def recarregar(self):
             """Le de novo o voz.env (chave e voz da ElevenLabs)."""
@@ -834,6 +892,7 @@ def painel():
             log.info("voz: principal = %s", self.nome)
 
         def __init__(self):
+            self.baixadas: dict[str, int] = {}  # frase -> numero do arquivo em voz_baixada
             self.eleven: dict | None = None
             self.eleven_bloqueada = False
             self.recarregar()
@@ -1002,11 +1061,15 @@ def painel():
             """Grava em segundo plano as frases que ainda nao tem audio na voz principal."""
             for f in frases:
                 f = " ".join(f.split())
-                if not self.arquivo_principal(f).exists():
+                if not self.baixado(f) and not self.arquivo_principal(f).exists():
                     self._pedir_fr(f, 1)
 
         def falar(self, texto: str):
             texto = " ".join(texto.split())
+            gravada = self.baixado(texto)
+            if gravada:
+                self._tocar(gravada)
+                return
             arq = self.arquivo_principal(texto)
             if arq.exists():
                 self._tocar(arq)
@@ -1054,6 +1117,9 @@ def painel():
                 self.proc = None
 
         def _tocar(self, arq: Path):
+            if os.environ.get("GUARDIAO_MUDO"):  # testes automaticos: registra e nao toca
+                log.info("voz (mudo): %s", arq.name)
+                return
             self.fila.append(str(arq))
             if self.player.playbackState() != self.player.PlaybackState.PlayingState:
                 self._proximo()
@@ -1069,6 +1135,9 @@ def painel():
                 self._proximo()
 
         def _windows(self, texto: str):
+            if os.environ.get("GUARDIAO_MUDO"):
+                log.info("voz do Windows (mudo): %s", texto[:60])
+                return
             try:
                 if self.windows is None:
                     from PySide6.QtCore import QLocale
@@ -1143,7 +1212,8 @@ def painel():
             self.a_testar = menu.addAction("", lambda: voz.falar(R.FRASE_TESTE))
             menu.addAction("Ouvir a sequência das 08:50", self.tocar_pre_pregao)
             menu.addAction("Editar frases do mentor", lambda: os.startfile(MENTOR_TXT))
-            menu.addAction("Configurar voz (ElevenLabs)", self.abrir_config_voz)
+            menu.addAction("Voz gravada no site (pasta e lista)", self.abrir_voz_baixada)
+            menu.addAction("Configurar voz (ElevenLabs por chave)", self.abrir_config_voz)
             self.a_auto = menu.addAction("Abrir com o Windows")
             self.a_auto.setCheckable(True)
             self.a_auto.setChecked(autostart_ligado())
@@ -1170,6 +1240,7 @@ def painel():
 
             # frases do mentor e configuracao da voz: arquivos que o operador edita; vigiados a cada 5 s
             self.mentor = ler_mentor()
+            voz.baixadas = atualizar_lista_baixada(R.frases_fixas(self.mentor))
             self._marcas = self._marcas_arquivos()
             voz.sinal.aviso.connect(lambda txt: self.tray.showMessage("Guardião", txt,
                                                                       QSystemTrayIcon.MessageIcon.Warning, 8000))
@@ -1197,9 +1268,12 @@ def painel():
             if config.value("painel_visivel", True, type=bool):
                 self.painel.show()
             log.info("painel aberto (fonte: %s)", fonte_dados.nome)
-            # ao abrir, a frase do proposito (se a Dora ainda carrega, toca quando ficar pronta)
-            QTimer.singleShot(1500, lambda: self.avisar(f"{datetime.now():%Y-%m-%d}-proposito-abertura",
-                                                        R.FRASE_PROPOSITO))
+            # ao abrir, a frase do proposito: uma vez por dia, mesmo que o Guardiao reabra (vigia,
+            # reinicio, teste). Sem isso cada reabertura repetia a frase.
+            hoje = f"{datetime.now():%Y-%m-%d}"
+            if config.value("abertura_falada", "") != hoje:
+                config.setValue("abertura_falada", hoje)
+                QTimer.singleShot(1500, lambda: self.avisar(f"{hoje}-proposito-abertura", R.FRASE_PROPOSITO))
 
         def pedido_de_fora(self):
             c = self.servidor.nextPendingConnection()
@@ -1315,13 +1389,20 @@ def painel():
                 for frase in seq:
                     voz.falar(frase)
 
+        def abrir_voz_baixada(self):
+            voz.baixadas = atualizar_lista_baixada(R.frases_fixas(self.mentor))
+            os.startfile(PASTA_BAIXADA)
+            os.startfile(PASTA_BAIXADA / "LISTA.txt")
+
         def abrir_config_voz(self):
             if not VOZ_ENV.exists():
                 VOZ_ENV.write_text(MODELO_VOZ_ENV, encoding="utf-8")
             os.startfile(VOZ_ENV)
 
         def _marcas_arquivos(self):
-            return tuple(p.stat().st_mtime if p.exists() else 0 for p in (MENTOR_TXT, VOZ_ENV))
+            audios = sorted((p.name, p.stat().st_mtime) for p in PASTA_BAIXADA.glob("*")
+                            if p.suffix.lower() in EXTENSOES_AUDIO) if PASTA_BAIXADA.exists() else []
+            return tuple(p.stat().st_mtime if p.exists() else 0 for p in (MENTOR_TXT, VOZ_ENV)) + (tuple(audios),)
 
         def vigiar_arquivos(self):
             marcas = self._marcas_arquivos()
@@ -1331,8 +1412,10 @@ def painel():
             self.mentor = ler_mentor()
             antes = voz.nome
             voz.recarregar()
+            voz.baixadas = atualizar_lista_baixada(R.frases_fixas(self.mentor))
             voz.preparar(R.frases_fixas(self.mentor))
             self.a_testar.setText(f"Testar a voz ({voz.nome})")
+            self._marcas = self._marcas_arquivos()  # a LISTA.txt reescrita nao conta como mudanca
             log.info("arquivos mudaram: %d frases do mentor, voz %s", len(self.mentor), voz.nome)
             if voz.nome != antes:
                 self.tray.showMessage("Guardião", f"Voz agora: {voz.nome}. Gravando as frases (uns 2 min).",

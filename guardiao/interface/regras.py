@@ -201,12 +201,12 @@ def frase_da_trava(motivo: str) -> str:
     return f"Dia encerrado: {motivo}. O Profit da prova vai travar."
 
 
-PASSO_STOP_FALADO = 50  # poucas frases = poucos creditos de voz; o painel mostra o valor exato
-
-
-def frase_do_stop(margem: float) -> str:
-    """Aviso do primeiro stop. O valor falado desce para o multiplo de 50 (o painel mostra o exato)."""
-    return f"Um stop. Mais um encerra o dia. Stop máximo agora: {int(margem // PASSO_STOP_FALADO * PASSO_STOP_FALADO)} reais."
+def frase_do_stop(_margem: float) -> str:
+    """
+    Aviso do primeiro stop, sem o valor: assim e uma frase so, que o operador pode gravar no site
+    da ElevenLabs e baixar (voz_baixada). O stop maximo exato fica no painel.
+    """
+    return "Um stop. Mais um encerra o dia. Confira no painel o stop máximo do próximo trade."
 
 
 # Frases de mentor (pedido do operador, 04/12/2026): 08:50, depois de cada stop e na trava.
@@ -261,7 +261,7 @@ def frases_fixas(mentor: list[str] | None = None) -> list[str]:
     return ([FRASE_PROPOSITO, FRASE_TESTE] + list(mentor or []) + [fala for _, _, fala in MARCOS if fala]
             + [frase_da_trava(m) for m in travas]
             + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_PROFIT_BLOQUEADO, FRASE_FECHE_PROFIT]
-            + [frase_do_stop(v) for v in range(int(RISCO_MAX_TRADE_RS), -1, -PASSO_STOP_FALADO)])
+            + [frase_do_stop(0)])
 
 
 def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False,

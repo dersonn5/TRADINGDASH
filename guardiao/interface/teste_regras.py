@@ -73,7 +73,9 @@ seq = sequencia_pre_pregao(M, "2026-12-04")
 confere("08:50: duas do mentor e o propósito no fim", len(seq) == 3 and seq[0] in M and seq[1] in M and seq[0] != seq[1] and seq[2] == FRASE_PROPOSITO)
 confere("08:50 é um marco de hora", [k for k, _ in avisos_de_hora(h(8, 49), h(8, 51))] == ["2026-12-04-marco-530"])
 
-confere("stop falado desce para o múltiplo de 50", "Stop máximo agora: 350 reais." in avisos_de_estado([t(9, 3, -412)], h(10, 5))[0][1])
+confere("stop falado sem valor (uma frase só, dá para gravar no site)",
+        avisos_de_estado([t(9, 3, -412)], h(10, 5))[0][1] == avisos_de_estado([t(9, 3, -150)], h(10, 5))[0][1])
+confere("lista para gravar tem até 30 frases", len(set(frases_fixas(M))) <= 30)
 confere("trava por perda falada sem valor", "limite de perda do dia atingido" in trava[0][1])
 fixas = set(frases_fixas(M))
 confere("toda frase falada de um dia simulado está nas fixas (toca sem internet)",
