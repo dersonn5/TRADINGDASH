@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import logging
 import os
 import subprocess
@@ -33,6 +34,15 @@ PASTA_DADOS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / APP
 LOG = PASTA_DADOS / "guardiao.log"
 CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NOME_SERVIDOR = "GuardiaoProva-painel"
+
+# Voz Dora: o venv do Kokoro do cockpit (cockpit/SPEC_VOZ_KOKORO.md) e os arquivos do motor
+KOKORO_PYTHON = r"C:\Users\Pc\kokoro-voz\Scripts\python.exe"
+if getattr(sys, "frozen", False):
+    _BASE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    ARQUIVOS_MOTOR_VOZ = [_BASE / "voz_worker.py", _BASE / "pronuncia.py"]
+else:
+    _AQUI = Path(__file__).resolve().parent
+    ARQUIVOS_MOTOR_VOZ = [_AQUI / "voz_worker.py", _AQUI.parent.parent / "tools" / "voz" / "pronuncia.py"]
 
 # Senha de destravar (FR-004a). Prototipo: 1234. So o hash fica no codigo.
 SAL = b"guardiao-prova-v1"
@@ -725,14 +735,152 @@ def painel():
             self.lay.addLayout(bts)
 
     # ---------------------------------------------------------------- voz
-    voz = None
-    try:
-        from PySide6.QtCore import QLocale
-        from PySide6.QtTextToSpeech import QTextToSpeech
-        voz = QTextToSpeech()
-        voz.setLocale(QLocale(QLocale.Language.Portuguese, QLocale.Country.Brazil))
-    except Exception:  # sem voz o resto funciona
-        log.exception("voz indisponivel")
+    class Voz:
+        """
+        Dora (Kokoro pf_dora, a mesma voz do cockpit). Um processo no venv do Kokoro gera cada
+        frase uma vez e guarda o WAV; as frases fixas ficam prontas ao abrir. Sem o Kokoro, usa
+        a voz do Windows.
+        """
+        VOZ, VELOCIDADE = "pf_dora", 1.0  # iguais ao voz_worker.py (entram na chave do cache)
+
+        def __init__(self):
+            from PySide6.QtCore import QProcess, QProcessEnvironment
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+
+            self.cache = PASTA_DADOS / "voz"
+            self.cache.mkdir(parents=True, exist_ok=True)
+            self.fila: list[str] = []  # arquivos esperando para tocar
+            self.esperando: dict[str, float] = {}  # texto -> quando pediu (toca quando ficar pronto)
+            self.pronto = False
+            self.reinicios = 0
+            self.windows = None
+
+            self.saida = QAudioOutput()
+            self.saida.setVolume(1.0)
+            self.player = QMediaPlayer()
+            self.player.setAudioOutput(self.saida)
+            self.player.mediaStatusChanged.connect(self._status)
+
+            self.proc = None
+            py = Path(config.value("kokoro_python", KOKORO_PYTHON))
+            if py.exists():
+                motor = PASTA_DADOS / "motor_voz"  # sem acento no caminho (eSpeak)
+                motor.mkdir(parents=True, exist_ok=True)
+                for origem in ARQUIVOS_MOTOR_VOZ:
+                    if origem.exists():
+                        (motor / origem.name).write_bytes(origem.read_bytes())
+                self.proc = QProcess()
+                env = QProcessEnvironment.systemEnvironment()
+                env.insert("HF_HUB_OFFLINE", "1")  # sem isso o Kokoro checa a internet e demora minutos
+                env.insert("PYTHONIOENCODING", "utf-8")
+                self.proc.setProcessEnvironment(env)
+                self.proc.setWorkingDirectory(str(motor))
+                self.proc.setProgram(str(py))
+                self.proc.setArguments(["-u", "voz_worker.py", str(self.cache)])
+                self.proc.readyReadStandardOutput.connect(self._ler)
+                self.proc.finished.connect(self._caiu)
+                self.proc.start()
+                log.info("voz: motor da Dora iniciando")
+            else:
+                log.warning("voz: Kokoro nao encontrado em %s, usando a voz do Windows", py)
+
+        @property
+        def nome(self) -> str:
+            return "Dora" if self.proc is not None else "voz do Windows"
+
+        def arquivo(self, texto: str) -> Path:
+            chave = f"{self.VOZ}|{self.VELOCIDADE}|{texto}"
+            return self.cache / (hashlib.sha1(chave.encode("utf-8")).hexdigest()[:16] + ".wav")
+
+        def preparar(self, frases: list[str]):
+            """Gera em segundo plano as frases que ainda nao tem audio."""
+            for f in frases:
+                f = " ".join(f.split())
+                if not self.arquivo(f).exists():
+                    self._pedir(f)
+
+        def falar(self, texto: str):
+            texto = " ".join(texto.split())
+            arq = self.arquivo(texto)
+            if arq.exists():
+                self._tocar(arq)
+            elif self.proc is not None:
+                self.esperando[texto] = time.time()
+                self._pedir(texto)
+            else:
+                self._windows(texto)
+
+        def _pedir(self, texto: str):
+            if self.proc is not None and self.proc.state() != self.proc.ProcessState.NotRunning:
+                self.proc.write((json.dumps({"texto": texto}, ensure_ascii=False) + "\n").encode("utf-8"))
+
+        def _ler(self):
+            while self.proc.canReadLine():
+                linha = bytes(self.proc.readLine()).decode("utf-8", errors="ignore").strip()
+                try:
+                    msg = json.loads(linha)
+                except ValueError:
+                    continue
+                if msg.get("pronto"):
+                    self.pronto = True
+                    log.info("voz: Dora pronta")
+                elif "erro" in msg:
+                    log.error("voz: erro ao gerar %s: %s", msg.get("texto"), msg["erro"])
+                    pedido = self.esperando.pop(msg.get("texto", ""), None)
+                    if pedido is not None:
+                        self._windows(msg["texto"])
+                elif "arquivo" in msg:
+                    pedido = self.esperando.pop(msg["texto"], None)
+                    if pedido is not None and time.time() - pedido < 90:  # aviso velho nao toca
+                        self._tocar(Path(msg["arquivo"]))
+
+        def _caiu(self, codigo, _status):
+            log.error("voz: motor da Dora saiu (codigo %s)", codigo)
+            self.pronto = False
+            for texto in list(self.esperando):
+                self._windows(texto)
+            self.esperando.clear()
+            if self.reinicios < 3:
+                self.reinicios += 1
+                QTimer.singleShot(5000, self.proc.start)
+            else:
+                log.error("voz: desisti da Dora, fica a voz do Windows")
+                self.proc = None
+
+        def _tocar(self, arq: Path):
+            self.fila.append(str(arq))
+            if self.player.playbackState() != self.player.PlaybackState.PlayingState:
+                self._proximo()
+
+        def _proximo(self):
+            if self.fila:
+                self.player.setSource(QUrl.fromLocalFile(self.fila.pop(0)))
+                self.player.play()
+
+        def _status(self, st):
+            from PySide6.QtMultimedia import QMediaPlayer
+            if st in (QMediaPlayer.MediaStatus.EndOfMedia, QMediaPlayer.MediaStatus.InvalidMedia):
+                self._proximo()
+
+        def _windows(self, texto: str):
+            try:
+                if self.windows is None:
+                    from PySide6.QtCore import QLocale
+                    from PySide6.QtTextToSpeech import QTextToSpeech
+                    self.windows = QTextToSpeech()
+                    self.windows.setLocale(QLocale(QLocale.Language.Portuguese, QLocale.Country.Brazil))
+                self.windows.say(texto)
+            except Exception:
+                log.exception("voz do Windows indisponivel")
+
+        def encerrar(self):
+            if self.proc is not None:
+                self.proc.finished.disconnect()
+                self.proc.kill()
+                self.proc.waitForFinished(2000)
+
+    voz = Voz()
+    voz.preparar(R.frases_fixas())
 
     # ---------------------------------------------------------------- abrir com o Windows
     def autostart_ligado() -> bool:
@@ -787,6 +935,7 @@ def painel():
             self.a_voz.setCheckable(True)
             self.a_voz.setChecked(config.value("voz", True, type=bool))
             self.a_voz.toggled.connect(lambda v: config.setValue("voz", v))
+            menu.addAction(f"Testar a voz ({voz.nome})", lambda: voz.falar(R.FRASE_TESTE))
             self.a_auto = menu.addAction("Abrir com o Windows")
             self.a_auto.setCheckable(True)
             self.a_auto.setChecked(autostart_ligado())
@@ -854,15 +1003,15 @@ def painel():
             log.info("aviso: %s", texto)
             icone = QSystemTrayIcon.MessageIcon.Critical if critico else QSystemTrayIcon.MessageIcon.Information
             self.tray.showMessage("Guardião", texto, icone, 6000)
-            if voz is not None and self.a_voz.isChecked():
-                voz.say(texto)
+            if self.a_voz.isChecked():
+                voz.falar(texto)
 
         def simular(self, k: str):
             log.info("simulacao: %s", k)
             if k == "portao":
                 self.portao = TelaPortao()
                 self.portao.abrir()
-                self.avisar(f"portao-{time.time()}", "Faça a pré-sessão. O Profit da prova foi fechado.")
+                self.avisar(f"portao-{time.time()}", R.FRASE_PORTAO)
                 return
             s = R.avaliar(fonte_dados.trades, fonte_dados.agora(), fonte_dados.destravado)
             if k in ("gain", "stop") and s.trava:
@@ -906,13 +1055,14 @@ def painel():
 
         def destravou(self):
             fonte_dados.destravado = True
-            self.avisar(f"destravou-{time.time()}", "Destravado por senha. Fica registrado.")
+            self.avisar(f"destravou-{time.time()}", R.FRASE_DESTRAVOU)
             self.tick()
 
         def sair(self):
             log.info("saiu pelo menu")
             config.setValue("posicao", self.painel.pos())
             self.tray.hide()
+            voz.encerrar()
             app.exit(0)
 
     g = Guardiao()  # noqa: F841

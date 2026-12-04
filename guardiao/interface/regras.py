@@ -192,6 +192,24 @@ def avisos_de_hora(desde: datetime, ate: datetime) -> list[tuple[str, str]]:
     return [(f"{dia}-marco-{m}", fala) for m, _, fala in MARCOS if a < m <= b]
 
 
+def frase_da_trava(motivo: str) -> str:
+    return f"Dia encerrado: {motivo}. O Profit da prova vai travar."
+
+
+FRASE_ULTIMO = "Atenção: próximo trade é o último do dia."
+FRASE_PORTAO = "Faça a pré-sessão. O Profit da prova foi fechado."
+FRASE_DESTRAVOU = "Destravado por senha. Fica registrado."
+FRASE_TESTE = "Guardião ligado. Esta é a voz dos avisos."
+
+
+def frases_fixas() -> list[str]:
+    """Frases que nao dependem de numero: a voz deixa prontas ao abrir."""
+    travas = ["2 stops seguidos", "3 trades no dia", f"meta do dia de {brl(META_DIA_RS)} batida",
+              "12:00, fim da janela de operar", f"perda do dia chegou a {brl(CORTE_PERDA_RS, False)}"]
+    return ([fala for _, _, fala in MARCOS] + [frase_da_trava(m) for m in travas]
+            + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_TESTE])
+
+
 def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False) -> list[tuple[str, str]]:
     """Avisos que dependem dos trades. A chave muda a cada trade, entao cada aviso sai uma vez."""
     dia = agora.strftime("%Y-%m-%d")
@@ -199,10 +217,10 @@ def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = Fa
     out: list[tuple[str, str]] = []
     trava = None if destravado else motivo_da_trava(trades, agora)
     if trava:
-        out.append((f"{dia}-trava-{n}-{trava}", f"Dia encerrado: {trava}. O Profit da prova vai travar."))
+        out.append((f"{dia}-trava-{n}-{trava}", frase_da_trava(trava)))
         return out
     if n == MAX_TRADES - 1:
-        out.append((f"{dia}-ultimo-{n}", "Atenção: próximo trade é o último do dia."))
+        out.append((f"{dia}-ultimo-{n}", FRASE_ULTIMO))
     if stops_seguidos(trades) == MAX_STOPS_SEGUIDOS - 1:
         m = margem_stop(trades)
         out.append((f"{dia}-stop1-{n}", f"Um stop. Mais um encerra o dia. Stop máximo agora: {m:.0f} reais."))

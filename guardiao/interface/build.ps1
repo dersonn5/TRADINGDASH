@@ -23,6 +23,8 @@ if (-not (Test-Path $png)) { throw 'icone nao foi gerado' }
     --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets `
     --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQml --exclude-module PySide6.Qt3DCore `
     --exclude-module PySide6.QtCharts --exclude-module PySide6.QtPdf --exclude-module tkinter `
+    --add-data "$(Join-Path $aqui 'voz_worker.py');." `
+    --add-data "$(Join-Path (Split-Path (Split-Path $aqui)) 'tools\voz\pronuncia.py');." `
     (Join-Path $aqui 'guardiao.py')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou ($LASTEXITCODE)" }
 
