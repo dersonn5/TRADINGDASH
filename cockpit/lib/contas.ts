@@ -58,10 +58,11 @@ export const CONTA_PROVA_ZERO7: Conta = {
   nome: "Prova Zero7 (Pleno)",
   tipo: "PROVA",
   status: "ATIVA",
-  // 03/12/2026 (decisao do operador): 10 contratos fixos ate o fim da prova, stop de ate 200 pts
-  // = R$ 400 por trade; 2 stops = R$ 800, a perda maxima do dia (lib/prova.ts). Era 5 e R$ 265.
+  // 03/12/2026 (decisao do operador): 10 contratos fixos ate o fim da prova. 04/12/2026: o stop
+  // varia por trade, ate R$ 600 (300 pts), e so as perdas consomem os R$ 800 do dia (lib/prova.ts).
+  // Era R$ 400 fixo (200 pts); antes, 5 contratos e R$ 265.
   max_contratos: 10,
-  max_risco_trade_rs: 400,
+  max_risco_trade_rs: 600,
   // 16/11/2026: 2 stops encerram e 3 trades no dia (eram 3 e 5). Ver REGRAS_DA_HORA_PROVA.
   max_perdas_seguidas: 2,
   max_operacoes_dia: 3,
@@ -76,7 +77,7 @@ export const CONTA_PROVA_ZERO7: Conta = {
 /** Contas do modo demonstracao: nada disso existe no banco. */
 export const CONTAS_DEMO: Conta[] = [
   { ...CONTA_REAL_PADRAO, id: "demo-real" },
-  // a prova do demo segue a conta de verdade (10 contratos, R$ 400 desde 03/12/2026)
+  // a prova do demo segue a conta de verdade (10 contratos, ate R$ 600 por trade desde 04/12/2026)
   { ...CONTA_PROVA_ZERO7, id: "demo-prova" },
 ];
 

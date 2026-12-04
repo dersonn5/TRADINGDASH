@@ -11,14 +11,15 @@ está parada** e o plano de fim de ano, suspenso. O cockpit tem dois perfis, Rea
 hora, 2 stops encerram, 5 contratos até o fim da prova. **Desde 03/12: 1 RPP (só com perna de 800 pts até
 09:10) · 2 MAV · 1 CSI a partir das 11:30, no máximo 3 no dia** (Trade System §2.2). O filtro das
 09:10 no checklist do RPP (`migration_rpp_0910.sql`) foi rodado pelo operador em 03/12.
-**Desde o fim do dia 03/12: 10 contratos fixos, stop de até 200 pts (R$ 400), o dia acaba em
-−R$ 800 ou na meta do dia de +R$ 1.700, recuo desligado** (Trade System §2.2, ajuste de 03/12 fim
-do dia). De 01 a 03/12 o operador operou sem controle: 2 dias no stop do dia, +R$ 2.219 em 03/12.
+**Desde o fim do dia 03/12: 10 contratos fixos, o dia acaba quando as perdas somam R$ 800 ou na
+meta do dia de +R$ 1.700, recuo desligado. Desde 04/12 o stop varia por trade: até R$ 600
+(300 pts) e nunca maior que o que falta dos R$ 800; o lucro não devolve margem** (Trade System
+§2.2, ajustes de 03/12 e 04/12). De 01 a 03/12 o operador operou sem controle: 2 dias no stop do dia, +R$ 2.219 em 03/12.
 **Guardião** (agente local de trava, gravação e auditoria): PRD v3 aprovado, Fase 0 em andamento
 (`guardiao/BUILD_SPEC.md`). Interface pronta em modo simulação (`guardiao/interface/`, PySide6):
 bandeja, painel flutuante, tela de trava com senha, portão da pré-sessão, voz e notificação,
 vigia que reabre se cair, instância única. Instalada como `%LOCALAPPDATA%\Programs\Guardiao\Guardiao.exe`
-por `guardiao/interface/build.ps1`; regras em `regras.py` (24 casos em `teste_regras.py`). Falta a
+por `guardiao/interface/build.ps1`; regras em `regras.py` (30 casos em `teste_regras.py`). Falta a
 Fase 1 trocar `FonteSimulada` por dado real (Profit + Supabase) e fazer a trava fechar o Profit.
 Os 16 trades estão no banco (lançados por SQL em 16/11, sem stop e com
 setup a confirmar).
@@ -50,8 +51,9 @@ Dia 1 do cockpit: 19/10/2026 (o operador pediu para apagar tudo antes dessa data
 - Filtro "Tudo" na Visão Geral (03/11) — prova: teste no verify.ts e print no demo.
 
 ## Próximo
-- [ ] `migration_prova_10ctt.sql` rodada pelo operador em 03/12. Falta conferir logado na conta Prova: mão de 10 contratos "fixa até o fim da prova ·
-      risco máximo de R$ 400", Checklist recusando stop acima de 200 pts com 10 contratos.
+- [ ] Operador rodar `cockpit/supabase/migration_prova_stop600.sql` (stop de até R$ 600). Depois,
+      conferir logado na conta Prova: card "stop de até R$ 600 por trade"; Checklist recusando
+      stop acima de 300 pts com 10 contratos e mostrando "margem de stop R$ X de R$ 800".
 - [ ] Guardião: depois do pregão de 04/12, ler `guardiao/dias/2026-12-04/vigia_tr.log` (tarefa
       agendada das 08:30) e fechar a TASK-002; o `.tr` não tem os trades de 01–03/12.
 - [ ] Card da prova: a linha de ritmo ainda fala em fechar em 8 pregões (`PREGOES_ALVO`), alvo do

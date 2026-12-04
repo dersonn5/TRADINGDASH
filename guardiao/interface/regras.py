@@ -14,9 +14,10 @@ MAX_STOPS_SEGUIDOS = 2
 CORTE_PERDA_RS = 800
 META_DIA_RS = 1700
 CONTRATOS = 10
-STOP_MAX_PTS = 200
 RS_POR_PONTO = 0.20 * CONTRATOS  # WIN: R$ 0,20 por ponto por contrato
-RISCO_TRADE_RS = STOP_MAX_PTS * RS_POR_PONTO  # R$ 400
+# 04/12/2026: o stop varia por trade, ate R$ 600 (300 pts), e so as perdas consomem os R$ 800 do dia
+RISCO_MAX_TRADE_RS = 600
+STOP_MAX_PTS = int(RISCO_MAX_TRADE_RS / RS_POR_PONTO)  # 300
 FIM_DO_DIA_MIN = 12 * 60
 DESTRAVA_MIN = 8 * 60 + 30
 
@@ -63,6 +64,7 @@ class Situacao:
     trades_na_hora: int
     resultado_rs: float
     stops_seguidos: int
+    margem_stop_rs: float  # maior stop permitido no proximo trade
     contagem_texto: str
     contagem_seg: int
 
@@ -91,19 +93,30 @@ def brl(v: float, sinal: bool = True) -> str:
     return f"{pre}R$ {s}"
 
 
+def perda_consumida(trades: list[Trade]) -> float:
+    """Quanto dos R$ 800 do dia ja foi: a soma das perdas (o lucro nao devolve margem)."""
+    perdas = sum(-t.resultado_rs for t in trades if t.resultado_rs < 0)
+    return max(perdas, -sum(t.resultado_rs for t in trades), 0)
+
+
+def margem_stop(trades: list[Trade]) -> float:
+    """Maior stop permitido no proximo trade: ate R$ 600 e dentro do que falta dos R$ 800."""
+    return max(0.0, min(RISCO_MAX_TRADE_RS, CORTE_PERDA_RS - perda_consumida(trades)))
+
+
 def motivo_da_trava(trades: list[Trade], agora: datetime) -> str | None:
     """Por que o dia acabou, ou None. A ordem e a de gravidade para o operador ler."""
     resultado = sum(t.resultado_rs for t in trades)
-    if resultado <= -CORTE_PERDA_RS:
-        return f"perda do dia chegou a {brl(-CORTE_PERDA_RS)}"
+    consumida = perda_consumida(trades)
+    if consumida >= CORTE_PERDA_RS:
+        oque = "perdas do dia somam" if consumida > -resultado else "perda do dia chegou a"
+        return f"{oque} {brl(consumida, False)}"
     if stops_seguidos(trades) >= MAX_STOPS_SEGUIDOS:
         return "2 stops seguidos"
     if resultado >= META_DIA_RS:
         return f"meta do dia de {brl(META_DIA_RS)} batida"
     if len(trades) >= MAX_TRADES:
         return "3 trades no dia"
-    if trades and resultado - RISCO_TRADE_RS < -CORTE_PERDA_RS:
-        return f"o próximo stop de {brl(RISCO_TRADE_RS, False)} não cabe no corte de {brl(CORTE_PERDA_RS, False)}"
     if minuto(agora) >= FIM_DO_DIA_MIN:
         return "12:00, fim da janela de operar"
     return None
@@ -143,9 +156,10 @@ def avaliar(trades: list[Trade], agora: datetime, destravado: bool = False) -> S
     na_hora = sum(1 for t in trades if h and h.inicio <= minuto(t.hora) < h.fim)
     trava = None if destravado else motivo_da_trava(trades, agora)
     texto, seg = _contagem(agora, trava is not None)
+    margem = 0.0 if trava else margem_stop(trades)
 
     def sit(cor: str, titulo: str, motivo: str) -> Situacao:
-        return Situacao(cor, titulo, motivo, trava, h, na_hora, resultado, seguidos, texto, seg)
+        return Situacao(cor, titulo, motivo, trava, h, na_hora, resultado, seguidos, margem, texto, seg)
 
     if trava:
         return sit("vermelho", "TRAVADO", trava)
@@ -162,10 +176,11 @@ def avaliar(trades: list[Trade], agora: datetime, destravado: bool = False) -> S
         return sit("amarelo", "AGUARDE", f"cota da {h.chave} usada ({na_hora}/{h.max_trades})")
     if len(trades) == MAX_TRADES - 1:
         return sit("amarelo", "ÚLTIMO TRADE", f"{h.chave} · só {h.setup} · é o último trade do dia")
+    stop_txt = f"stop até {brl(margem, False)} ({margem / RS_POR_PONTO:.0f} pts)"
     if seguidos == MAX_STOPS_SEGUIDOS - 1:
-        return sit("amarelo", "ATENÇÃO", f"{h.chave} · só {h.setup} · mais um stop encerra o dia")
+        return sit("amarelo", "ATENÇÃO", f"{h.chave} · só {h.setup} · {stop_txt} · mais um stop encerra o dia")
     resta = h.max_trades - na_hora
-    return sit("verde", "PODE OPERAR", f"{h.chave} · só {h.setup} · {resta} trade{'s' if resta > 1 else ''} na hora")
+    return sit("verde", "PODE OPERAR", f"{h.chave} · só {h.setup} · {stop_txt} · {resta} trade{'s' if resta > 1 else ''} na hora")
 
 
 def avisos_de_hora(desde: datetime, ate: datetime) -> list[tuple[str, str]]:
@@ -189,5 +204,6 @@ def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = Fa
     if n == MAX_TRADES - 1:
         out.append((f"{dia}-ultimo-{n}", "Atenção: próximo trade é o último do dia."))
     if stops_seguidos(trades) == MAX_STOPS_SEGUIDOS - 1:
-        out.append((f"{dia}-stop1-{n}", "Um stop. Mais um encerra o dia."))
+        m = margem_stop(trades)
+        out.append((f"{dia}-stop1-{n}", f"Um stop. Mais um encerra o dia. Stop máximo agora: {m:.0f} reais."))
     return out

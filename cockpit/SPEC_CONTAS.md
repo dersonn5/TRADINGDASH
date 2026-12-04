@@ -69,7 +69,10 @@ Os trades herdam a conta pela sessão (sem coluna nova em `copa_trades`).
   trades no dia, e 2 stops encerram (`REGRAS_DA_HORA_PROVA` em `lib/prova.ts` + `supabase/migration_prova_plano.sql`). Desde o
   fim do dia 03/12, a mão da prova é de 10 contratos até o fim, com stop de até 200 pts = R$ 400
   por trade (`supabase/migration_prova_10ctt.sql`); o dia acaba em −R$ 800 ou na meta do dia de
-  +R$ 1.700 (`lib/prova.ts`), e o recuo da mão está desligado (`RECUO_ATIVO`).
+  +R$ 1.700 (`lib/prova.ts`), e o recuo da mão está desligado (`RECUO_ATIVO`). Desde 04/12, o stop
+  varia por trade: até R$ 600 = 300 pts (`supabase/migration_prova_stop600.sql`) e nunca maior que
+  o que falta dos R$ 800; só as perdas do dia consomem essa margem (`perdaConsumidaDia`, com
+  `perdas_dia_rs` do resumo do dia), e o dia acaba quando elas somam R$ 800.
 - **FR-005** Na prova, o gate bloqueia a entrada se o risco do trade levar a perda do dia
   além de `limite_perda_diaria_rs` ou a perda total além de `limite_perda_total_rs`.
 - **FR-006** Card "Prova" na Visão Geral (só em conta `PROVA`): resultado contra a meta;

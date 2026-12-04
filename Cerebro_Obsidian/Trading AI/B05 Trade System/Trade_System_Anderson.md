@@ -276,6 +276,25 @@ stop apertado. A meta de R$ 1.700 = 850 pts com 10 contratos, ~4R de 200 pts: é
 de cada trade. Código: `cockpit/lib/prova.ts` (`CORTE_PERDA_DIA_RS`, `TETO_GANHO_DIA_RS`,
 `RECUO_ATIVO`) e `cockpit/supabase/migration_prova_10ctt.sql`.
 
+### Ajuste de 04/12/2026: stop variável até 300 pts dentro dos R$ 800 do dia
+
+O stop de cada trade não é mais fixo em 200 pts: ele vai até onde o setup pede, **até R$ 600
+(300 pts com 10 contratos) e nunca maior do que falta dos R$ 800 do dia**. Só as perdas consomem
+essa margem; o lucro do dia não abre espaço para um stop maior. O dia acaba quando as perdas
+somam R$ 800, mesmo que tenha havido gain no meio.
+
+| Situação do dia | Stop máximo do próximo trade |
+|---|---|
+| Nenhuma perda | R$ 600 (300 pts) |
+| Um stop de R$ 300 | R$ 500 (250 pts) |
+| Um stop de R$ 600 | R$ 200 (100 pts) |
+| Stop de R$ 400 e gain de R$ 900 | R$ 400 (200 pts): o gain não devolve margem |
+
+Continuam: 10 contratos, 3 trades, 2 stops seguidos encerram, meta do dia de R$ 1.700, um setup
+por hora. Com stop de 300 pts no primeiro trade, sobram 100 pts para o segundo: o tamanho do
+primeiro stop decide se haverá segunda chance. Código: `cockpit/lib/prova.ts`
+(`perdaConsumidaDia`) e `cockpit/supabase/migration_prova_stop600.sql`.
+
 ## 3. Timeframes
 
 | Papel | Timeframe |

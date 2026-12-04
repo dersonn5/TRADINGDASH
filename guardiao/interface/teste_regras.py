@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from regras import Trade, avaliar, avisos_de_estado, avisos_de_hora, motivo_da_trava  # noqa: E402
+from regras import Trade, avaliar, avisos_de_estado, avisos_de_hora, margem_stop, motivo_da_trava  # noqa: E402
 
 D = datetime(2026, 12, 4)
 ok = 0
@@ -40,13 +40,19 @@ confere("destravado às 12:10: amarelo", avaliar([], h(12, 10), destravado=True)
 
 # limites do dia
 confere("1 stop: amarelo, mais um encerra", "mais um stop" in avaliar([t(9, 3, -400)], h(10, 5)).motivo)
-confere("2 stops: trava", motivo_da_trava([t(9, 3, -400), t(10, 4, -400)], h(10, 5)) == "perda do dia chegou a −R$ 800")
-confere("stop, gain, stop: não são seguidos", motivo_da_trava([t(9, 3, -400), t(10, 4, 900), t(10, 20, -400)], h(10, 30)) == "3 trades no dia")
+confere("2 stops de 400: trava pela perda", motivo_da_trava([t(9, 3, -400), t(10, 4, -400)], h(10, 5)) == "perda do dia chegou a R$ 800")
+confere("2 stops pequenos: trava por 2 seguidos", motivo_da_trava([t(9, 3, -200), t(10, 4, -150)], h(10, 5)) == "2 stops seguidos")
+confere("stop, gain, stop: não são seguidos", motivo_da_trava([t(9, 3, -300), t(10, 4, 900), t(10, 20, -300)], h(10, 30)) == "3 trades no dia")
+confere("perdas somam 800 mesmo com lucro no meio", motivo_da_trava([t(9, 3, -400), t(10, 4, 900), t(10, 20, -400)], h(10, 30)) == "perdas do dia somam R$ 800")
 confere("2 trades: último trade", avaliar([t(9, 3, 300), t(10, 4, 300)], h(10, 30)).titulo == "ÚLTIMO TRADE")
 confere("meta 1.700 batida", "meta" in motivo_da_trava([t(9, 3, 900), t(10, 4, 800)], h(10, 30)))
 confere("1.699 não bate meta", motivo_da_trava([t(9, 3, 900), t(10, 4, 799)], h(10, 30)) is None)
-confere("−400: o próximo stop cabe", motivo_da_trava([t(9, 3, -400)], h(10, 5)) is None)
-confere("−401: o próximo stop não cabe", "não cabe" in motivo_da_trava([t(9, 3, -401)], h(10, 5)))
+confere("sem trade: stop até R$ 600", margem_stop([]) == 600)
+confere("depois de −600: stop até R$ 200", margem_stop([t(9, 3, -600)]) == 200 and motivo_da_trava([t(9, 3, -600)], h(10, 5)) is None)
+confere("depois de −300: stop até R$ 500", margem_stop([t(9, 3, -300)]) == 500)
+confere("lucro não aumenta a margem: −400 e +900 dá R$ 400", margem_stop([t(9, 3, -400), t(10, 4, 900)]) == 400)
+confere("com gain só: margem cheia de R$ 600", margem_stop([t(9, 3, 900)]) == 600)
+confere("painel mostra o stop máximo", "stop até R$ 200 (100 pts)" in avaliar([t(9, 3, -600)], h(10, 5)).motivo)
 s = avaliar([t(9, 3, -400), t(10, 4, -400)], h(10, 5))
 confere("travado: contagem até 08:30 de amanhã", s.contagem_texto == "destrava às 08:30" and s.contagem_seg == (22 * 60 + 25) * 60)
 

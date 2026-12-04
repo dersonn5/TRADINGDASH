@@ -43,7 +43,7 @@ import {
   SetupCModo,
 } from "@/lib/copa-db";
 import { getContaAtiva } from "@/lib/contas";
-import { avaliarLimitesProva, contratosPermitidos, regrasDaHoraDaConta, validarRiscoProva, CORTE_PERDA_DIA_RS } from "@/lib/prova";
+import { avaliarLimitesProva, contratosPermitidos, perdaConsumidaDia, regrasDaHoraDaConta, validarRiscoProva, CORTE_PERDA_DIA_RS } from "@/lib/prova";
 import { PrintUpload } from "@/components/print-upload";
 import { CARD, LBL, H2, SEGMENTADO, opcaoSegmentada, chip, INPUT, botaoPrimario, BOTAO_SECUNDARIO } from "@/components/v2/estilos";
 import { formatarBRL, lerPreco, NOMES_COMPLETOS, SIGLAS } from "@/lib/metricas";
@@ -220,7 +220,7 @@ export default function ChecklistPage() {
     });
     if (!resumo.resumo_prova) return dia;
     // prova da mesa: o dia tambem acaba pelo corte de perda, pelo teto de ganho, pela eliminacao e pela meta
-    const prova = avaliarLimitesProva(conta, { pnlDia: resumo.pnl_dia, resumo: resumo.resumo_prova });
+    const prova = avaliarLimitesProva(conta, { pnlDia: resumo.pnl_dia, perdasDia: resumo.perdas_dia_rs, resumo: resumo.resumo_prova });
     const motivos = [...dia.motivos, ...prova.motivos];
     return { bloqueado: motivos.length > 0, motivos };
   }, [resumo, conta]);
@@ -521,7 +521,7 @@ export default function ChecklistPage() {
   const maxContratos = contratosPermitidos(conta, resumo?.resumo_prova?.emRecuo ?? false);
   // Prova: o stop tem de caber no risco por trade, no que resta do dia e na perda total
   const errosProva = useMemo(
-    () => (resumo?.resumo_prova ? validarRiscoProva(conta, metricasTrade.riscoReais, { pnlDia: resumo.pnl_dia, resumo: resumo.resumo_prova }) : []),
+    () => (resumo?.resumo_prova ? validarRiscoProva(conta, metricasTrade.riscoReais, { pnlDia: resumo.pnl_dia, perdasDia: resumo.perdas_dia_rs, resumo: resumo.resumo_prova }) : []),
     [conta, resumo, metricasTrade.riscoReais]
   );
 
@@ -797,7 +797,7 @@ export default function ChecklistPage() {
           <span style={{ fontWeight: 600, color: "var(--tx)" }}>{conta.nome}</span>
           <span>Acumulado {formatarBRL(resumo.resumo_prova.pnlBruto)}</span>
           <span>Vale para a meta {formatarBRL(resumo.resumo_prova.resultadoValido, false)} de {formatarBRL(conta.meta_rs, false)}</span>
-          <span>Hoje {formatarBRL(pnlDia)} · corte de perda em {formatarBRL(CORTE_PERDA_DIA_RS, false)}</span>
+          <span>Hoje {formatarBRL(pnlDia)} · margem de stop {formatarBRL(Math.max(0, CORTE_PERDA_DIA_RS - perdaConsumidaDia({ pnlDia, perdasDia: resumo.perdas_dia_rs, resumo: resumo.resumo_prova })), false)} de {formatarBRL(CORTE_PERDA_DIA_RS, false)} · até {formatarBRL(conta.max_risco_trade_rs, false)} por trade</span>
           <span>Mão: {maxContratos} contratos{maxContratos < conta.max_contratos ? " (recuo)" : ""}</span>
         </div>
       )}

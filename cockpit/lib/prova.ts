@@ -38,7 +38,8 @@ export function regrasDaHoraDaConta(conta: Conta): RegrasDaHora {
 
 /**
  * Perda maxima do dia no plano (a mesa corta em R$ 1.247): o proximo stop tem de caber aqui.
- * 03/12/2026 (decisao do operador): R$ 800 = 2 stops de R$ 400 (10 contratos x 200 pts).
+ * 03/12/2026 (decisao do operador): R$ 800 no dia. 04/12/2026: o stop de cada trade varia, ate
+ * R$ 600 (300 pts com 10 contratos, max_risco_trade_rs da conta), e so as perdas consomem os R$ 800.
  */
 export const CORTE_PERDA_DIA_RS = 800;
 /**
@@ -179,7 +180,17 @@ const STATUS_TXT: Record<string, string> = {
 
 export interface EstadoProva {
   pnlDia: number; // R$ de hoje
+  /**
+   * Soma das perdas fechadas de hoje (R$, positivo). E ela que consome os R$ 800 do dia: o lucro
+   * nao devolve margem (decisao do operador, 04/12/2026). Sem o valor, usa a perda liquida.
+   */
+  perdasDia?: number;
   resumo: ResumoProva; // a conta inteira, ja com hoje
+}
+
+/** Quanto dos R$ 800 do dia ja foi consumido: as perdas, nunca menos que a perda liquida. */
+export function perdaConsumidaDia(e: EstadoProva): number {
+  return Math.max(e.perdasDia ?? 0, -e.pnlDia, 0);
 }
 
 /**
@@ -192,8 +203,10 @@ export function avaliarLimitesProva(conta: Conta, e: EstadoProva): LimitesDia {
 
   if (conta.status !== "ATIVA") motivos.push(STATUS_TXT[conta.status] ?? "conta encerrada");
 
-  if (e.pnlDia <= -CORTE_PERDA_DIA_RS) {
-    motivos.push(`perda do dia em ${brl(-e.pnlDia)}: limite de ${brl(CORTE_PERDA_DIA_RS)} atingido (a mesa corta em ${brl(conta.limite_perda_diaria_rs ?? 0)})`);
+  const consumida = perdaConsumidaDia(e);
+  if (consumida >= CORTE_PERDA_DIA_RS) {
+    const oque = consumida > -e.pnlDia ? "perdas do dia somam" : "perda do dia em";
+    motivos.push(`${oque} ${brl(consumida)}: limite de ${brl(CORTE_PERDA_DIA_RS)} atingido (a mesa corta em ${brl(conta.limite_perda_diaria_rs ?? 0)})`);
   }
 
   if (e.pnlDia >= TETO_GANHO_DIA_RS) {
@@ -225,7 +238,8 @@ export function validarRiscoProva(conta: Conta, riscoRs: number, e: EstadoProva)
     erros.push(`Risco de ${brl(riscoRs)} acima do máximo de ${brl(riscoMax)} por trade${riscoMax < conta.max_risco_trade_rs ? " (mão reduzida)" : ""}`);
   }
 
-  const cabeNoDia = CORTE_PERDA_DIA_RS + e.pnlDia;
+  // So as perdas consomem a margem do dia; o lucro nao abre espaco para um stop maior
+  const cabeNoDia = CORTE_PERDA_DIA_RS - perdaConsumidaDia(e);
   if (riscoRs > cabeNoDia) {
     erros.push(`O stop (${brl(riscoRs)}) não cabe no limite do dia: restam ${brl(Math.max(0, cabeNoDia))} dos ${brl(CORTE_PERDA_DIA_RS)}`);
   }
@@ -382,7 +396,7 @@ export function montarProva(trades: TradeProva[], conta: Conta, hojeIso: string)
     label: "Mão da próxima entrada",
     valor: `${maoAtual} contratos`,
     sub: maoFixa
-      ? `fixa até o fim da prova · risco máximo de ${brl(riscoMaximoTrade(conta, r.emRecuo))} por trade`
+      ? `fixa até o fim da prova · stop de até ${brl(riscoMaximoTrade(conta, r.emRecuo))} por trade`
       : r.emRecuo
         ? `recuo: desce de ${conta.max_contratos} até o acumulado voltar ao zero`
         : `recua para ${Math.min(CONTRATOS_RECUO, conta.max_contratos)} com ${brl(RECUO_PERDA_RS)} de prejuízo acumulado`,

@@ -87,6 +87,7 @@ export interface ResumoDoDia {
   perdas_hoje: number;
   perdas_seguidas: number; // perdas no fim da sequência; 3 encerram o dia (gate)
   pnl_dia: number;
+  perdas_dia_rs: number; // soma das perdas fechadas de hoje (R$, positivo): consome o corte do dia na prova
   ultimo_loss_em: Date | null;
   trade_aberto_id: string | null;
   /** So na conta de prova: a conta inteira (acumulado, pregoes, recuo). Null na conta real. */
@@ -240,6 +241,7 @@ export async function getResumoDoDia(): Promise<ResumoDoDia> {
       perdas_hoje: 0,
       perdas_seguidas: 0,
       pnl_dia: 0,
+      perdas_dia_rs: 0,
       ultimo_loss_em: null,
       trade_aberto_id: null,
       resumo_prova: resumoProva,
@@ -260,6 +262,7 @@ export async function getResumoDoDia(): Promise<ResumoDoDia> {
   let tradesAbertos = 0;
   let perdasHoje = 0;
   let pnlDia = 0;
+  let perdasDiaRs = 0;
   let tradeAbertoId: string | null = null;
   let ultimoLossEm: Date | null = null;
   const horaSP = (iso: string) =>
@@ -293,6 +296,7 @@ export async function getResumoDoDia(): Promise<ResumoDoDia> {
 
       if (pnl < 0) {
         perdasHoje++;
+        perdasDiaRs += -pnl;
         const lossTimeStr = t.hora_saida || t.created_at;
         if (lossTimeStr) {
           const lossDate = new Date(lossTimeStr);
@@ -313,6 +317,7 @@ export async function getResumoDoDia(): Promise<ResumoDoDia> {
     perdas_hoje: perdasHoje,
     perdas_seguidas: perdasSeguidas,
     pnl_dia: Number(pnlDia.toFixed(2)),
+    perdas_dia_rs: Number(perdasDiaRs.toFixed(2)),
     ultimo_loss_em: ultimoLossEm,
     trade_aberto_id: tradeAbertoId,
     resumo_prova: resumoProva,

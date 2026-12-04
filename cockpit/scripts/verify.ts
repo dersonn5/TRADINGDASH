@@ -1362,24 +1362,36 @@ report(
       rReal.porDia["2026-11-16"] === -1212 && blocoReal("Perda total usada").valor === "R$ 3.552" && blocoReal("Mão da próxima entrada").valor === "10 contratos",
     `${JSON.stringify(rReal.porDia)} | ${JSON.stringify(cardReal.blocos.map((b) => `${b.label}=${b.valor} (${b.sub})`))}`);
 
-  // 03/12/2026: 10 contratos e R$ 400 (200 pts) ate o fim da prova, com o acumulado negativo ou zerado
+  // 04/12/2026: 10 contratos fixos, stop variavel ate R$ 600 (300 pts), so as perdas consomem os R$ 800 do dia
   const riscoAtual = (riscoRs: number, resumo = zero) => validarRiscoProva(provaAtual, riscoRs, { pnlDia: 0, resumo });
   const maoReal = blocoReal("Mão da próxima entrada");
   const cardZerado = montarProva([tp("2026-11-12", -3552, -1776), tp("2026-11-17", 3600, 3600)], provaAtual, "2026-11-17")!;
   const maoZerado = cardZerado.blocos.find((b) => b.label === "Mão da próxima entrada")!;
-  report("Prova desde 03/12: 10 contratos e R$ 400 fixos, com o acumulado negativo ou de volta ao zero",
-    provaAtual.max_contratos === 10 && provaAtual.max_risco_trade_rs === 400 &&
+  report("Prova desde 04/12: 10 contratos fixos e stop de até R$ 600, com o acumulado negativo ou de volta ao zero",
+    provaAtual.max_contratos === 10 && provaAtual.max_risco_trade_rs === 600 &&
       contratosPermitidos(provaAtual, true) === 10 && contratosPermitidos(provaAtual, false) === 10 &&
-      riscoMaximoTrade(provaAtual, true) === 400 && riscoMaximoTrade(provaAtual, false) === 400 &&
-      riscoAtual(400).length === 0 && riscoAtual(401).length === 1 && !riscoAtual(401)[0].includes("mão reduzida") &&
-      riscoAtual(400, rReal).length === 0 && riscoAtual(401, rReal).length === 1 &&
-      riscoDoTradeRs(167500, 167300, 10) === 400 &&
-      maoReal.sub.includes("fixa até o fim da prova") && maoReal.sub.includes("R$ 400") && maoReal.tom === "ok" &&
+      riscoMaximoTrade(provaAtual, true) === 600 && riscoMaximoTrade(provaAtual, false) === 600 &&
+      riscoAtual(600).length === 0 && riscoAtual(601).length === 1 && !riscoAtual(601)[0].includes("mão reduzida") &&
+      riscoAtual(600, rReal).length === 0 && riscoAtual(601, rReal).length === 1 &&
+      riscoDoTradeRs(167500, 167200, 10) === 600 &&
+      maoReal.sub.includes("fixa até o fim da prova") && maoReal.sub.includes("R$ 600") && maoReal.tom === "ok" &&
       maoZerado.valor === "10 contratos" && maoZerado.sub.includes("fixa até o fim da prova"),
-    `${riscoAtual(401)} | ${maoReal.sub} | ${maoZerado.valor} (${maoZerado.sub})`);
-  const riscoNoDia = (riscoRs: number, pnlDia: number) => validarRiscoProva(provaAtual, riscoRs, { pnlDia, resumo: zero });
-  report("Prova desde 03/12: depois de um stop de R$ 400, o segundo stop de R$ 400 ainda cabe nos R$ 800; com −R$ 401, não",
-    riscoNoDia(400, -400).length === 0 && riscoNoDia(400, -401).some((m) => m.includes("limite do dia")), `${riscoNoDia(400, -401)}`);
+    `${riscoAtual(601)} | ${maoReal.sub} | ${maoZerado.valor} (${maoZerado.sub})`);
+  const riscoNoDia = (riscoRs: number, pnlDia: number, perdasDia?: number) =>
+    validarRiscoProva(provaAtual, riscoRs, { pnlDia, perdasDia, resumo: zero });
+  report("Prova desde 04/12: depois de um stop de R$ 600 sobram R$ 200; depois de R$ 300, cabem R$ 500",
+    riscoNoDia(200, -600, 600).length === 0 && riscoNoDia(201, -600, 600).some((m) => m.includes("restam R$ 200")) &&
+      riscoNoDia(500, -300, 300).length === 0 && riscoNoDia(501, -300, 300).some((m) => m.includes("limite do dia")),
+    `${riscoNoDia(201, -600, 600)} | ${riscoNoDia(501, -300, 300)}`);
+  report("Prova desde 04/12: o lucro não aumenta a margem (stop de R$ 400, gain de R$ 900: restam R$ 400, não R$ 1.300)",
+    riscoNoDia(400, 500, 400).length === 0 && riscoNoDia(401, 500, 400).some((m) => m.includes("restam R$ 400")) &&
+      riscoNoDia(600, 900, 0).length === 0,
+    `${riscoNoDia(401, 500, 400)}`);
+  const limDia = (pnlDia: number, perdasDia: number) => avaliarLimitesProva(provaAtual, { pnlDia, perdasDia, resumo: zero });
+  report("Prova desde 04/12: o dia acaba quando as perdas somam R$ 800, mesmo com lucro no meio",
+    limDia(100, 800).bloqueado && limDia(100, 800).motivos.some((m) => m.includes("perdas do dia somam R$ 800")) &&
+      !limDia(100, 799).bloqueado && limDia(-800, 800).motivos.some((m) => m.includes("perda do dia em R$ 800")),
+    `${limDia(100, 800).motivos} | ${limDia(-800, 800).motivos}`);
 
   const demoProva = tradesDemoProva("2026-11-12");
   report("Demo: prova fictícia com 10 contratos e no máximo 6 pregões",

@@ -165,7 +165,8 @@ def painel():
             self._trade(900)
 
         def stop(self):
-            self._trade(-R.RISCO_TRADE_RS)
+            # stop de 200 pts (R$ 400), ou menor se a margem do dia nao comportar
+            self._trade(-min(400, R.margem_stop(self.trades)))
 
         def zerar(self):
             self.trades.clear()
@@ -436,6 +437,15 @@ def painel():
                 c.addLayout(l)
                 cont.addLayout(c)
             cont.addStretch()
+            c = QVBoxLayout()
+            c.setSpacing(1)
+            t = rotulo("STOP MÁXIMO AGORA", 7.5, TX3, QFont.Weight.DemiBold)
+            t.setAlignment(Qt.AlignmentFlag.AlignRight)
+            c.addWidget(t)
+            self.l_margem = rotulo("", 11, TX, QFont.Weight.Bold, mono=True)
+            self.l_margem.setAlignment(Qt.AlignmentFlag.AlignRight)
+            c.addWidget(self.l_margem)
+            cont.addLayout(c)
             corpo.addLayout(cont)
 
             dia = QVBoxLayout()
@@ -456,8 +466,7 @@ def painel():
             corpo.addLayout(self.lista)
 
             rod = QHBoxLayout()
-            rod.addWidget(rotulo(f"{R.CONTRATOS} contratos · stop ≤ {R.STOP_MAX_PTS} pts · risco {R.brl(R.RISCO_TRADE_RS, False)}",
-                                 8, TX3))
+            rod.addWidget(rotulo(f"{R.CONTRATOS} contratos · stop até {R.brl(R.RISCO_MAX_TRADE_RS, False)} por trade", 8, TX3))
             rod.addStretch()
             self.l_ligacao = rotulo("", 8, TX3)
             rod.addWidget(self.l_ligacao)
@@ -545,6 +554,14 @@ def painel():
             self.p_trades_txt.setText(f"{len(trades)}/{R.MAX_TRADES}")
             self.p_stops.definir(s.stops_seguidos)
             self.p_stops_txt.setText(f"{s.stops_seguidos}/{R.MAX_STOPS_SEGUIDOS}")
+            if s.trava:
+                self.l_margem.setText("—")
+                self.l_margem.setStyleSheet(f"color:{TX3}; background:transparent;")
+            else:
+                pts = s.margem_stop_rs / R.RS_POR_PONTO
+                self.l_margem.setText(f"{R.brl(s.margem_stop_rs, False)} · {pts:.0f} pts")
+                cor_m = TX if s.margem_stop_rs >= R.RISCO_MAX_TRADE_RS else COR["amarelo"]
+                self.l_margem.setStyleSheet(f"color:{cor_m}; background:transparent;")
 
             self.l_result.setText(R.brl(s.resultado_rs))
             self.l_result.setStyleSheet(
