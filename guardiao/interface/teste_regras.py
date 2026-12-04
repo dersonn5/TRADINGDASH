@@ -4,8 +4,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from regras import (Trade, avaliar, avisos_de_estado, avisos_de_hora, frases_fixas, margem_stop,  # noqa: E402
-                    motivo_da_trava)
+from regras import (FRASE_PROPOSITO, MENTOR_PADRAO, Trade, avaliar, avisos_de_estado,  # noqa: E402
+                    avisos_de_hora, frases_fixas, margem_stop, motivo_da_trava, sequencia_pre_pregao)
 
 D = datetime(2026, 12, 4)
 ok = 0
@@ -61,19 +61,28 @@ confere("travado: contagem até 08:30 de amanhã", s.contagem_texto == "destrava
 confere("cruzar 09:59:30 a 10:00:10 dá o aviso da 2ª hora", [k for k, _ in avisos_de_hora(h(9, 59, 30), h(10, 0, 10))] == ["2026-12-04-marco-600"])
 confere("+15 min de 09:00 a 09:15 dá 2 avisos (09:05 e 09:10)", len(avisos_de_hora(h(9, 0), h(9, 15))) == 2)
 confere("tempo parado não avisa", avisos_de_hora(h(10, 0), h(10, 0)) == [])
-um_stop = avisos_de_estado([t(9, 3, -400)], h(10, 5))
-confere("1 stop avisa, e depois vem o propósito", [k.split("-")[3] for k, _ in um_stop] == ["stop1", "proposito"])
-confere("gain não lembra o propósito", not any("proposito" in k for k, _ in avisos_de_estado([t(9, 3, 900)], h(10, 5))))
-trava = avisos_de_estado([t(9, 3, -400), t(10, 4, -400)], h(10, 5))
-confere("trava avisa a trava e depois o propósito", len(trava) == 2 and "propósito" in trava[1][1])
+M = MENTOR_PADRAO
+um_stop = avisos_de_estado([t(9, 3, -400)], h(10, 5), mentor=M)
+confere("1 stop avisa, e depois vem uma frase do mentor", [k.split("-")[3] for k, _ in um_stop] == ["stop1", "mentor"] and um_stop[1][1] in M)
+confere("gain não chama o mentor", not any("mentor" in k for k, _ in avisos_de_estado([t(9, 3, 900)], h(10, 5), mentor=M)))
+trava = avisos_de_estado([t(9, 3, -400), t(10, 4, -400)], h(10, 5), mentor=M)
+confere("trava avisa a trava e depois o mentor", len(trava) == 2 and trava[1][1] in M)
+confere("mesma semente, mesma frase (não muda a cada tick)",
+        avisos_de_estado([t(9, 3, -400)], h(10, 5), mentor=M) == avisos_de_estado([t(9, 3, -400)], h(10, 6), mentor=M))
+seq = sequencia_pre_pregao(M, "2026-12-04")
+confere("08:50: duas do mentor e o propósito no fim", len(seq) == 3 and seq[0] in M and seq[1] in M and seq[0] != seq[1] and seq[2] == FRASE_PROPOSITO)
+confere("08:50 é um marco de hora", [k for k, _ in avisos_de_hora(h(8, 49), h(8, 51))] == ["2026-12-04-marco-530"])
 
-confere("stop falado desce para o múltiplo de 10", "Stop máximo agora: 380 reais." in avisos_de_estado([t(9, 3, -412)], h(10, 5))[0][1])
+confere("stop falado desce para o múltiplo de 50", "Stop máximo agora: 350 reais." in avisos_de_estado([t(9, 3, -412)], h(10, 5))[0][1])
 confere("trava por perda falada sem valor", "limite de perda do dia atingido" in trava[0][1])
-fixas = set(frases_fixas())
+fixas = set(frases_fixas(M))
 confere("toda frase falada de um dia simulado está nas fixas (toca sem internet)",
         all(texto in fixas for dia in ([t(9, 3, -412)], [t(9, 3, -400), t(10, 4, -401)], [t(9, 3, 900), t(10, 4, 300)],
                                        [t(9, 3, -150), t(10, 4, -150)], [t(9, 3, 900), t(10, 4, 900)])
-            for _, texto in avisos_de_estado(dia, h(10, 30)))
-        and all(texto in fixas for _, texto in avisos_de_hora(h(8, 0), h(12, 30))))
+            for _, texto in avisos_de_estado(dia, h(10, 30), mentor=M))
+        and all(texto in fixas for _, texto in avisos_de_hora(h(8, 0), h(12, 30)) if texto)
+        and all(texto in fixas for texto in seq))
+total = sum(len(f) for f in fixas)
+confere(f"todas as frases somam {total} caracteres: cabem nos 10 mil grátis da ElevenLabs", total < 8000)
 
 print(f"{ok} casos OK")

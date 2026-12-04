@@ -55,6 +55,53 @@ PRONUNCIA_FRANCISCA = [("RPP", "érre pê pê"), ("MAV", "máv"), ("CSI", "cê �
                        ("Profit", "Prófit")]
 
 
+VOZ_ENV = PASTA_DADOS / "voz.env"
+MODELO_VOZ_ENV = """# Voz do Guardiao pela ElevenLabs. Este arquivo fica so no seu PC (nunca vai para o git).
+# 1. Crie a conta gratis em elevenlabs.io
+# 2. Chave: Developers > API Keys > Create (permissao Text to Speech basta)
+# 3. Voz: Voices > Voice Library, escolha ouvindo, "Add to my voices", copie o Voice ID
+# Salve o arquivo: o Guardiao percebe sozinho em ate 5 s e regrava as frases na voz nova.
+ELEVENLABS_API_KEY=
+ELEVENLABS_VOICE_ID=
+# opcionais
+ELEVENLABS_MODEL=eleven_multilingual_v2
+ELEVENLABS_STABILITY=0.5
+"""
+MENTOR_TXT = PASTA_DADOS / "frases_mentor.txt"
+
+
+def ler_config_eleven() -> dict | None:
+    """Chave e voz da ElevenLabs do voz.env, ou None se nao configurado."""
+    if not VOZ_ENV.exists():
+        return None
+    valores = {}
+    for linha in VOZ_ENV.read_text(encoding="utf-8-sig", errors="ignore").splitlines():  # -sig: aceita BOM
+        if "=" in linha and not linha.lstrip().startswith("#"):
+            k, _, v = linha.partition("=")
+            valores[k.strip()] = v.strip().strip('"').strip("'")
+    chave, voz_id = valores.get("ELEVENLABS_API_KEY", ""), valores.get("ELEVENLABS_VOICE_ID", "")
+    if not chave or not voz_id:
+        return None
+    try:
+        estab = min(1.0, max(0.0, float(valores.get("ELEVENLABS_STABILITY", "0.5"))))
+    except ValueError:
+        estab = 0.5
+    return {"chave": chave, "voz": voz_id, "modelo": valores.get("ELEVENLABS_MODEL") or "eleven_multilingual_v2",
+            "estabilidade": estab}
+
+
+def ler_mentor() -> list[str]:
+    """Frases do mentor, uma por linha (# comenta). Cria o arquivo com a lista inicial na 1a vez."""
+    if not MENTOR_TXT.exists():
+        PASTA_DADOS.mkdir(parents=True, exist_ok=True)
+        MENTOR_TXT.write_text(
+            "# Frases do mentor: uma por linha. Tocam as 08:50, depois de cada stop e na trava.\n"
+            "# Salve o arquivo: o Guardiao percebe sozinho e grava a voz das frases novas.\n\n"
+            + "\n".join(R.MENTOR_PADRAO) + "\n", encoding="utf-8")
+    return [l.strip() for l in MENTOR_TXT.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
+            if l.strip() and not l.lstrip().startswith("#")]
+
+
 def fala_francisca(texto: str) -> str:
     import re
     texto = re.sub(r"[+−-]?R\$\s?([\d.]+)", lambda m: m.group(1).replace(".", "") + " reais", texto)
@@ -758,23 +805,38 @@ def painel():
 
     # ---------------------------------------------------------------- voz
     class _SinalVoz(QObject):
-        pronto = Signal(str, str, bool)  # texto, arquivo, deu certo (vem da thread da Francisca)
+        pronto = Signal(str, str, bool)  # texto, arquivo, deu certo (vem da thread das vozes online)
+        aviso = Signal(str)  # problema que o operador precisa ver (chave recusada, sem credito)
 
     class Voz:
         """
         Voz dos avisos, em camadas:
-          1. Francisca (pt-BR-FranciscaNeural, voz neural da Microsoft pelo edge-tts): brasileira,
-             precisa de internet so para gerar. Todas as frases faladas sao fixas (regras.frases_fixas)
-             e ficam gravadas em MP3 no PC na primeira abertura; depois tocam sem internet.
+          0. ElevenLabs, se %LOCALAPPDATA%\\Guardiao\\voz.env tiver chave e voz (a voz escolhida pelo
+             operador na biblioteca da ElevenLabs).
+          1. Francisca (pt-BR-FranciscaNeural, voz neural da Microsoft pelo edge-tts): brasileira.
+          Ambas precisam de internet so para gerar. Todas as frases faladas sao fixas
+          (regras.frases_fixas) e ficam gravadas em MP3 no PC; depois tocam sem internet.
           2. Dora (Kokoro pf_dora, a voz do cockpit): so se a Francisca falhar (frase nova sem
              internet). O motor sobe sob demanda no venv do Kokoro.
           3. Voz do Windows: ultimo recurso.
         """
         VOZ, VELOCIDADE = "pf_dora", 1.0  # iguais ao voz_worker.py (entram na chave do cache)
         VOZ_FR = "pt-BR-FranciscaNeural"
-        nome = "Francisca"
+
+        @property
+        def nome(self) -> str:
+            return "ElevenLabs" if self.eleven and not self.eleven_bloqueada else "Francisca"
+
+        def recarregar(self):
+            """Le de novo o voz.env (chave e voz da ElevenLabs)."""
+            self.eleven = ler_config_eleven()
+            self.eleven_bloqueada = False
+            log.info("voz: principal = %s", self.nome)
 
         def __init__(self):
+            self.eleven: dict | None = None
+            self.eleven_bloqueada = False
+            self.recarregar()
             import queue
             import threading
             from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -799,18 +861,58 @@ def painel():
             self.sinal = _SinalVoz()
             self.sinal.pronto.connect(self._francisca_pronta)
             self.pedidos_fr: queue.PriorityQueue = queue.PriorityQueue()  # (prioridade, ordem, texto)
-            threading.Thread(target=self._laco_francisca, daemon=True).start()
+            threading.Thread(target=self._laco_online, daemon=True).start()
 
-        # ---- Francisca ----
+        # ---- vozes online (ElevenLabs, depois Francisca) ----
+        def _hash(self, chave: str) -> str:
+            return hashlib.sha1(chave.encode("utf-8")).hexdigest()[:16]
+
         def arquivo_fr(self, texto: str) -> Path:
-            return self.cache / (hashlib.sha1(f"{self.VOZ_FR}|{texto}".encode("utf-8")).hexdigest()[:16] + ".mp3")
+            return self.cache / (self._hash(f"{self.VOZ_FR}|{texto}") + ".mp3")
+
+        def arquivo_eleven(self, texto: str, cfg: dict) -> Path:
+            return self.cache / ("el-" + self._hash(f"eleven|{cfg['voz']}|{cfg['modelo']}|{cfg['estabilidade']}|{texto}") + ".mp3")
+
+        def arquivo_principal(self, texto: str) -> Path:
+            cfg = self.eleven
+            if cfg and not self.eleven_bloqueada:
+                return self.arquivo_eleven(texto, cfg)
+            return self.arquivo_fr(texto)
 
         def _pedir_fr(self, texto: str, prioridade: int):
             self._seq += 1
             self.pedidos_fr.put((prioridade, self._seq, texto))
 
-        def _laco_francisca(self):
-            """Thread: gera os MP3 da Francisca um por vez (o aviso pedido agora passa na frente)."""
+        def _gerar_eleven(self, texto: str, cfg: dict, destino: Path) -> bool:
+            import urllib.error
+            import urllib.request
+            corpo = {"text": fala_francisca(texto), "model_id": cfg["modelo"],
+                     "voice_settings": {"stability": cfg["estabilidade"], "similarity_boost": 0.75}}
+            req = urllib.request.Request(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{cfg['voz']}?output_format=mp3_44100_128",
+                data=json.dumps(corpo).encode("utf-8"),
+                headers={"xi-api-key": cfg["chave"], "Content-Type": "application/json", "Accept": "audio/mpeg"})
+            try:
+                with urllib.request.urlopen(req, timeout=40) as r:
+                    dados = r.read()
+            except urllib.error.HTTPError as e:
+                detalhe = e.read()[:300].decode("utf-8", errors="ignore")
+                log.error("voz: ElevenLabs recusou (HTTP %s): %s", e.code, detalhe)
+                if e.code in (401, 402, 403, 404, 422) or "quota" in detalhe.lower():
+                    # chave errada, sem credito ou voz inexistente: nao adianta insistir hoje
+                    self.eleven_bloqueada = True
+                    self.sinal.aviso.emit(f"ElevenLabs recusou (HTTP {e.code}). Voz volta para a Francisca. Veja o log.")
+                return False
+            except Exception as e:
+                log.warning("voz: ElevenLabs falhou (%s)", type(e).__name__)
+                return False
+            tmp = destino.with_suffix(".tmp")
+            tmp.write_bytes(dados)
+            os.replace(tmp, destino)
+            return True
+
+        def _laco_online(self):
+            """Thread: grava os MP3 um por vez (o aviso pedido agora passa na frente)."""
             import asyncio
 
             try:
@@ -822,6 +924,12 @@ def painel():
             falhas_seguidas = 0
             while True:
                 _, _, texto = self.pedidos_fr.get()
+                cfg = self.eleven if not self.eleven_bloqueada else None
+                if cfg:
+                    arq = self.arquivo_eleven(texto, cfg)
+                    if arq.exists() or self._gerar_eleven(texto, cfg, arq):
+                        self.sinal.pronto.emit(texto, str(arq), True)
+                        continue
                 arq = self.arquivo_fr(texto)
                 ok = arq.exists()
                 if not ok and edge_tts is not None:
@@ -891,17 +999,19 @@ def painel():
 
         # ---- entrada ----
         def preparar(self, frases: list[str]):
-            """Grava em segundo plano as frases que ainda nao tem audio da Francisca."""
+            """Grava em segundo plano as frases que ainda nao tem audio na voz principal."""
             for f in frases:
                 f = " ".join(f.split())
-                if not self.arquivo_fr(f).exists():
+                if not self.arquivo_principal(f).exists():
                     self._pedir_fr(f, 1)
 
         def falar(self, texto: str):
             texto = " ".join(texto.split())
-            arq = self.arquivo_fr(texto)
+            arq = self.arquivo_principal(texto)
             if arq.exists():
                 self._tocar(arq)
+            elif self.arquivo_fr(texto).exists() and (not self.eleven or self.eleven_bloqueada):
+                self._tocar(self.arquivo_fr(texto))
             else:
                 self.esperando_fr[texto] = time.time()
                 self._pedir_fr(texto, 0)
@@ -976,7 +1086,6 @@ def painel():
                 self.proc.waitForFinished(2000)
 
     voz = Voz()
-    voz.preparar(R.frases_fixas())
 
     # ---------------------------------------------------------------- abrir com o Windows
     def autostart_ligado() -> bool:
@@ -1031,7 +1140,10 @@ def painel():
             self.a_voz.setCheckable(True)
             self.a_voz.setChecked(config.value("voz", True, type=bool))
             self.a_voz.toggled.connect(lambda v: config.setValue("voz", v))
-            menu.addAction(f"Testar a voz ({voz.nome})", lambda: voz.falar(R.FRASE_TESTE))
+            self.a_testar = menu.addAction("", lambda: voz.falar(R.FRASE_TESTE))
+            menu.addAction("Ouvir a sequência das 08:50", self.tocar_pre_pregao)
+            menu.addAction("Editar frases do mentor", lambda: os.startfile(MENTOR_TXT))
+            menu.addAction("Configurar voz (ElevenLabs)", self.abrir_config_voz)
             self.a_auto = menu.addAction("Abrir com o Windows")
             self.a_auto.setCheckable(True)
             self.a_auto.setChecked(autostart_ligado())
@@ -1055,6 +1167,17 @@ def painel():
             self.menu = menu
             self.tray.setContextMenu(menu)
             self.tray.show()
+
+            # frases do mentor e configuracao da voz: arquivos que o operador edita; vigiados a cada 5 s
+            self.mentor = ler_mentor()
+            self._marcas = self._marcas_arquivos()
+            voz.sinal.aviso.connect(lambda txt: self.tray.showMessage("Guardião", txt,
+                                                                      QSystemTrayIcon.MessageIcon.Warning, 8000))
+            voz.preparar(R.frases_fixas(self.mentor))
+            self.a_testar.setText(f"Testar a voz ({voz.nome})")
+            self.timer_arquivos = QTimer()
+            self.timer_arquivos.timeout.connect(self.vigiar_arquivos)
+            self.timer_arquivos.start(5000)
 
             self.servidor = QLocalServer()
             QLocalServer.removeServer(NOME_SERVIDOR)
@@ -1084,6 +1207,8 @@ def painel():
                 msg = bytes(c.readAll()).decode(errors="ignore").strip()
                 if msg.startswith("simular:") and msg[8:] in ("gain", "stop", "tempo", "portao", "zerar"):
                     self.simular(msg[8:])  # so existe enquanto a fonte e a simulada
+                elif msg == "pre-pregao":
+                    self.tocar_pre_pregao()
                 else:
                     self.mostrar_painel()
 
@@ -1142,8 +1267,13 @@ def painel():
             self.painel.mostrar(s, agora, trades)
 
             for chave, texto in R.avisos_de_hora(self.ultimo_tick, agora):
-                self.avisar(chave, texto)
-            for chave, texto in R.avisos_de_estado(trades, agora, fonte_dados.destravado):
+                if chave.endswith(f"-marco-{R.MARCO_MENTOR}"):
+                    if chave not in self.ja_avisou:
+                        self.ja_avisou.add(chave)
+                        self.tocar_pre_pregao()
+                else:
+                    self.avisar(chave, texto)
+            for chave, texto in R.avisos_de_estado(trades, agora, fonte_dados.destravado, self.mentor):
                 self.avisar(chave, texto, critico="trava" in chave)
             self.ultimo_tick = agora
 
@@ -1175,6 +1305,38 @@ def painel():
             self.trava_aberta.destravou.connect(self.destravou)
             self.trava_aberta.destroyed.connect(lambda *_: setattr(self, "trava_aberta", None))
             self.trava_aberta.abrir()
+
+        def tocar_pre_pregao(self):
+            """08:50: duas frases do mentor e o proposito, em sequencia."""
+            seq = R.sequencia_pre_pregao(self.mentor, f"{fonte_dados.agora():%Y-%m-%d}")
+            log.info("pre-pregao: %d frases do mentor", len(seq))
+            self.tray.showMessage("Guardião", "Antes do pregão: " + seq[0], QSystemTrayIcon.MessageIcon.Information, 10000)
+            if self.a_voz.isChecked():
+                for frase in seq:
+                    voz.falar(frase)
+
+        def abrir_config_voz(self):
+            if not VOZ_ENV.exists():
+                VOZ_ENV.write_text(MODELO_VOZ_ENV, encoding="utf-8")
+            os.startfile(VOZ_ENV)
+
+        def _marcas_arquivos(self):
+            return tuple(p.stat().st_mtime if p.exists() else 0 for p in (MENTOR_TXT, VOZ_ENV))
+
+        def vigiar_arquivos(self):
+            marcas = self._marcas_arquivos()
+            if marcas == self._marcas:
+                return
+            self._marcas = marcas
+            self.mentor = ler_mentor()
+            antes = voz.nome
+            voz.recarregar()
+            voz.preparar(R.frases_fixas(self.mentor))
+            self.a_testar.setText(f"Testar a voz ({voz.nome})")
+            log.info("arquivos mudaram: %d frases do mentor, voz %s", len(self.mentor), voz.nome)
+            if voz.nome != antes:
+                self.tray.showMessage("Guardião", f"Voz agora: {voz.nome}. Gravando as frases (uns 2 min).",
+                                      QSystemTrayIcon.MessageIcon.Information, 6000)
 
         def mudou_trava_real(self, ligada: bool):
             config.setValue("trava_real", ligada)

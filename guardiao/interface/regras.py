@@ -124,6 +124,7 @@ def motivo_da_trava(trades: list[Trade], agora: datetime) -> str | None:
 
 # Marcos do pregao para a contagem regressiva e para os avisos de hora
 MARCOS: tuple[tuple[int, str, str], ...] = (
+    (530, "", ""),  # 08:50: o Guardiao toca a sequencia do mentor (sequencia_pre_pregao)
     (540, "abre a 1ª hora", "Começou a primeira hora. Só RPP, um trade, entrada até nove e dez."),
     (545, "", "Faltam cinco minutos para fechar a entrada da RPP."),
     (550, "fecha a entrada da RPP", "Entrada da RPP encerrada. Próxima chance: MAV às dez."),
@@ -200,9 +201,46 @@ def frase_da_trava(motivo: str) -> str:
     return f"Dia encerrado: {motivo}. O Profit da prova vai travar."
 
 
+PASSO_STOP_FALADO = 50  # poucas frases = poucos creditos de voz; o painel mostra o valor exato
+
+
 def frase_do_stop(margem: float) -> str:
-    """Aviso do primeiro stop. O valor falado desce para o multiplo de 10 (o painel mostra o exato)."""
-    return f"Um stop. Mais um encerra o dia. Stop máximo agora: {int(margem // 10 * 10)} reais."
+    """Aviso do primeiro stop. O valor falado desce para o multiplo de 50 (o painel mostra o exato)."""
+    return f"Um stop. Mais um encerra o dia. Stop máximo agora: {int(margem // PASSO_STOP_FALADO * PASSO_STOP_FALADO)} reais."
+
+
+# Frases de mentor (pedido do operador, 04/12/2026): 08:50, depois de cada stop e na trava.
+# O Guardiao le e edita a lista em %LOCALAPPDATA%\Guardiao\frases_mentor.txt (uma por linha);
+# esta e so a lista inicial.
+MENTOR_PADRAO = [
+    "Faz seis anos que você está nessa. Lembre-se: é um dia após o outro. Hoje é apenas um dia dentro "
+    "de uma amostragem maior. Não se esqueça disso. Brigar contra o mercado te deixa mais longe do seu objetivo.",
+    "Você não precisa operar todo movimento. Você precisa operar o seu setup, e só ele.",
+    "O stop é o custo do negócio. Aceite, respire e siga o plano.",
+    "Esperar o setup também é trabalho. A paciência paga melhor que a pressa.",
+    "Proteja o capital primeiro. O lucro vem como consequência da disciplina.",
+]
+MARCO_MENTOR = 530  # 08:50: sequencia do mentor antes do pregao
+
+
+def frase_do_mentor(mentor: list[str], semente: str) -> str:
+    """Uma frase da lista, sempre a mesma para a mesma semente (dia + trade): nao repete no clique."""
+    lista = mentor or [FRASE_PROPOSITO]
+    return lista[int(hashlib_hex(semente), 16) % len(lista)]
+
+
+def sequencia_pre_pregao(mentor: list[str], dia: str) -> list[str]:
+    """08:50: ate duas frases do mentor (rodando por dia) e o proposito para fechar."""
+    if not mentor:
+        return [FRASE_PROPOSITO]
+    i = int(hashlib_hex(dia), 16) % len(mentor)
+    escolhidas = [mentor[i]] + ([mentor[(i + 1) % len(mentor)]] if len(mentor) > 1 else [])
+    return escolhidas + [FRASE_PROPOSITO]
+
+
+def hashlib_hex(s: str) -> str:
+    import hashlib
+    return hashlib.sha1(s.encode()).hexdigest()
 
 
 FRASE_ULTIMO = "Atenção: próximo trade é o último do dia."
@@ -211,21 +249,23 @@ FRASE_DESTRAVOU = "Destravado por senha. Fica registrado."
 FRASE_TESTE = "Guardião ligado. Esta é a voz dos avisos."
 FRASE_PROFIT_BLOQUEADO = "O Profit está travado até amanhã, às oito e meia."
 FRASE_FECHE_PROFIT = "Dia encerrado. Zere a posição e feche o Profit."
-# Pedido do operador (04/12/2026): ao abrir o Guardiao, depois de cada stop e na trava
+# Pedido do operador (04/12/2026): ao abrir o Guardiao e no fim da sequencia das 08:50
 FRASE_PROPOSITO = ("Lembre-se do seu propósito. Lembre-se dos momentos e das pessoas pelas quais "
                    "você luta todos os dias para fazer isso dar certo.")
 
 
-def frases_fixas() -> list[str]:
-    """Frases que nao dependem de numero: a voz deixa prontas ao abrir."""
+def frases_fixas(mentor: list[str] | None = None) -> list[str]:
+    """Toda frase que o Guardiao fala: a voz grava todas ao abrir e depois toca sem internet."""
     travas = ["2 stops seguidos", "3 trades no dia", f"meta do dia de {brl(META_DIA_RS)} batida",
               "12:00, fim da janela de operar", "perda"]
-    return ([FRASE_PROPOSITO, FRASE_TESTE] + [fala for _, _, fala in MARCOS] + [frase_da_trava(m) for m in travas]
+    return ([FRASE_PROPOSITO, FRASE_TESTE] + list(mentor or []) + [fala for _, _, fala in MARCOS if fala]
+            + [frase_da_trava(m) for m in travas]
             + [FRASE_ULTIMO, FRASE_PORTAO, FRASE_DESTRAVOU, FRASE_PROFIT_BLOQUEADO, FRASE_FECHE_PROFIT]
-            + [frase_do_stop(v) for v in range(int(RISCO_MAX_TRADE_RS), -1, -10)])
+            + [frase_do_stop(v) for v in range(int(RISCO_MAX_TRADE_RS), -1, -PASSO_STOP_FALADO)])
 
 
-def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False) -> list[tuple[str, str]]:
+def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = False,
+                     mentor: list[str] | None = None) -> list[tuple[str, str]]:
     """Avisos que dependem dos trades. A chave muda a cada trade, entao cada aviso sai uma vez."""
     dia = agora.strftime("%Y-%m-%d")
     n = len(trades)
@@ -233,12 +273,12 @@ def avisos_de_estado(trades: list[Trade], agora: datetime, destravado: bool = Fa
     trava = None if destravado else motivo_da_trava(trades, agora)
     if trava:
         out.append((f"{dia}-trava-{n}-{trava}", frase_da_trava(trava)))
-        out.append((f"{dia}-proposito-trava-{n}", FRASE_PROPOSITO))
+        out.append((f"{dia}-mentor-trava-{n}", frase_do_mentor(mentor or [], f"{dia}-trava-{n}")))
         return out
     if n == MAX_TRADES - 1:
         out.append((f"{dia}-ultimo-{n}", FRASE_ULTIMO))
     if stops_seguidos(trades) == MAX_STOPS_SEGUIDOS - 1:
         out.append((f"{dia}-stop1-{n}", frase_do_stop(margem_stop(trades))))
     if trades and trades[-1].stop:
-        out.append((f"{dia}-proposito-{n}", FRASE_PROPOSITO))
+        out.append((f"{dia}-mentor-{n}", frase_do_mentor(mentor or [], f"{dia}-stop-{n}")))
     return out
